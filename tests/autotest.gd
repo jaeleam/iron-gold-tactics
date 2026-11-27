@@ -1,0 +1,233 @@
+extends Node
+## Plays the slice through on its own: the tavern, the notice, the street, the mine, three fights (the party picks
+## the nearest goblin and attacks it), the cage. Photographs as it goes to /tmp/igt_*.png and prints the log.
+##   godot --path . -- --autotest [--shots]
+
+var g
+
+
+func shot(n: String) -> void:
+	if not "--shots" in OS.get_cmdline_user_args():
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("/tmp/igt_%s.png" % n)
+	print("shot ", n)
+
+
+func wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func _ready() -> void:
+	g = get_parent()
+	await wait(1.0)
+	if "--facing" in OS.get_cmdline_user_args():
+		for p in g.party:
+			p.rotation.y = 0.0          # should face +Z, towards a camera at yaw 0
+		g.rig.yaw_goal = 0.0
+		g.rig.yaw = 0.0
+		g.rig.dist_goal = 6.0
+		await wait(1.5)
+		await shot("facing")
+		get_tree().quit()
+		return
+	if "--closeup" in OS.get_cmdline_user_args():
+		g.rig.dist_goal = 7.0
+		g.move_party(g.areas.spots["town"]["door"])
+		await wait(1.2)
+		await shot("close_walk")
+		g.rig.turn(2)
+		await wait(1.5)
+		await shot("close_walk2")
+		get_tree().quit()
+		return
+	await shot("tavern")
+	if "--quick" in OS.get_cmdline_user_args():
+		g.rig.dist_goal = 22.0
+		for k in [["kitchen", g.areas.cell("town", 6.0, 6.0)], ["house", g.areas.cell("town", 17.0, 6.0)], ["house_s", g.areas.cell("town", 31.0, 17.0)]]:
+			g.rig.pan = k[1] - g.rig.focus
+			await wait(1.5)
+			await shot("t_" + str(k[0]))
+		g.rig.pan = Vector3.ZERO
+		g.rig.dist_goal = 13.0
+	g.use("notice_board")
+	await wait(0.3)
+	await shot("board")
+	g.on_choice("accept")
+	g.talk(g.npcs[0])
+	await wait(0.3)
+	await shot("barkeep")
+	g.on_choice("bk_mine")
+	await wait(0.2)
+	g.ui.close_dialog()
+	# down to the cellar by clicking the trapdoor, as a player would
+	await click_use("to_cellar")
+	print("IGT into the cellar by clicking: ", g.where == "cellar")
+	await shot("cellar")
+	await fight_group(5)
+	await click_use("loot_chest")
+	await wait(0.5)
+	g.on_choice("take:1")
+	print("IGT chest: Sigrun has ", g.party[1].inv)
+	await click_use("from_cellar")
+	print("IGT back up: ", g.where == "town")
+	g.move_party(g.areas.spots["town"]["street"])
+	await wait(5.0)
+	await shot("street")
+	g.rig.turn(2)
+	await wait(1.0)
+	await shot("street2")
+	g.rig.turn(-2)
+	await click_use("to_undercliff")
+	print("IGT out to the Undercliff by clicking: ", g.where == "undercliff")
+	await shot("undercliff")
+	var near: Area3D = null
+	var nd := INF
+	for ar in g.areas.harvest:
+		if is_instance_valid(ar):
+			var d: float = ar.global_position.distance_to(g.leader().global_position)
+			if d < nd:
+				nd = d
+				near = ar
+	if near:
+		await click_at(near.global_position)
+		await wait(6.0)
+		print("IGT gathered into Thrain: ", g.party[0].inv)
+	if "--quick" in OS.get_cmdline_user_args():
+		get_tree().quit()
+		return
+	await fight_group(4)
+	await loot_any()
+	await click_use("to_mine")
+	print("IGT walked into the mine by clicking: ", g.where == "mine")
+	await shot("mine_entry")
+	for grp in [1, 2, 3]:
+		await fight_group(grp)
+		await loot_any()
+	g.move_party(g.ground_near(g.areas.spots["mine"]["cage_door"]))
+	await wait(6.0)
+	var tries := 0
+	while g.quest != "done" and tries < 12:
+		g.open_cage()
+		tries += 1
+		await wait(0.3)
+	await wait(1.2)
+	await shot("cage")
+	g.on_choice("free_done")
+	await wait(0.5)
+	await shot("done")
+	print("IGT quest: ", g.quest)
+	print("----- LOG -----")
+	print(g.ui.log_text.get_parsed_text())
+	get_tree().quit()
+
+
+## Click on a world position the way a player would: bring the camera to it, then click its point on the screen.
+func click_at(p: Vector3) -> void:
+	g.rig.pan = p - g.rig.focus
+	await wait(0.6)
+	var sp: Vector2 = g.rig.cam.unproject_position(p + Vector3(0, 0.6, 0))
+	g.click(sp)
+	g.rig.pan = Vector3.ZERO
+
+
+func click_use(use: String) -> void:
+	var target: Area3D = null
+	for ar in get_tree().root.find_children("*", "Area3D", true, false):
+		if ar.has_meta("use") and str(ar.get_meta("use")) == use:
+			target = ar
+	if target == null:
+		print("IGT !! no ", use)
+		return
+	var was: String = g.where
+	await click_at(target.global_position - Vector3(0, target.global_position.y - g.leader().global_position.y, 0))
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 40000 and g.where == was and not g.ui.dlg.visible:
+		await wait(0.3)
+	await wait(1.0)
+
+
+func loot_any() -> void:
+	for f in g.foes:
+		if not f.alive and not f.inv.is_empty() and f.global_position.distance_to(g.leader().global_position) < 30.0:
+			await click_at(f.global_position)
+			var t0 := Time.get_ticks_msec()
+			while not g.ui.dlg.visible and Time.get_ticks_msec() - t0 < 15000:
+				await wait(0.3)
+			if g.ui.dlg.visible:
+				g.on_choice("take:0")
+				print("IGT looted %s: Thrain has %s" % [f.sheet["name"], g.party[0].inv])
+			return
+
+
+func fight_group(grp: int) -> void:
+	var tgt := Vector3.ZERO
+	for f in g.foes:
+		if f.alive and int(f.get_meta("group")) == grp:
+			tgt = f.global_position
+			break
+	if tgt == Vector3.ZERO:
+		return
+	g.move_party(g.ground_near(tgt))
+	var t0 := Time.get_ticks_msec()
+	while not g.combat.on and Time.get_ticks_msec() - t0 < 40000:
+		await wait(0.2)
+	print("IGT group %d: combat %s" % [grp, g.combat.on])
+	var turns := 0
+	var shot_taken := false
+	while g.combat.on and turns < 200:
+		await wait(0.2)
+		if g.combat.busy or g.combat.cur == null or g.combat.cur.team != "party":
+			continue
+		var u: Unit = g.combat.cur
+		if u.down:
+			continue
+		turns += 1
+		await play_turn(u)
+		if not shot_taken and turns >= 3:
+			shot_taken = true
+			await shot("fight_%d" % grp)
+	print("IGT group %d over after %d party turns; party hp %s" % [grp, turns, g.party.map(func(p): return "%s %d/%d%s" % [p.sheet["name"], p.hp, p.max_hp, "" if p.alive else " DEAD"])])
+	await wait(1.5)
+	if g.party.any(func(p): return p.hp < p.max_hp):
+		g.short_rest()
+
+
+func play_turn(u: Unit) -> void:
+	var c = g.combat
+	# nearest goblin
+	var best: Unit = null
+	var bd := INF
+	for f in c.foes:
+		if f.alive:
+			var d := u.global_position.distance_to(f.global_position)
+			if d < bd:
+				bd = d
+				best = f
+	if best == null:
+		return
+	# hurt ally? the paladin lays on hands; the fighter takes a second wind
+	if u.id == "sigrun" and u.hp < u.max_hp / 2 and int(u.used["second_wind"]) > 0:
+		c.act("sw")
+	var atks: Array = u.sheet["attacks"]
+	var a: Array = atks[0]
+	if u.id == "stitchbeard" and int(u.used["slots"]) > 0 and best.hp > 5:
+		print("IGT mm: dist %.1f los %s" % [u.global_position.distance_to(best.global_position), g.los(u, best)])
+		c.act("mm")
+		await c.click_unit(best)
+		await wait(0.6)
+		c.end_turn()
+		return
+	if c.action_left > 0:
+		c.act("atk:0")
+		await c.click_unit(best)          # (out of reach: it walks up first, if the movement's there)
+		while c.busy:
+			await wait(0.1)
+	if c.on and c.cur == u and c.action_left > 0 and not c.in_reach(u, best, a):
+		await c.click_ground(best.global_position)
+		while c.busy:
+			await wait(0.1)
+	await wait(0.3)
+	if c.on and c.cur == u:
+		c.end_turn()

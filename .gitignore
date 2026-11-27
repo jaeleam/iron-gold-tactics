@@ -1,3 +1,5 @@
 .godot/
 *.zip
 export/
+__pycache__/
+*.tmp
