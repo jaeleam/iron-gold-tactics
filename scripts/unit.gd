@@ -31,11 +31,18 @@ var talk := ""                   # an npc's line, or the id of what to say
 var height := 1.35
 var inv := {}                    # what it carries: item id -> count
 var reacted := false             # its reaction (an opportunity attack) is spent until its next turn
+var fx := {}                     # (build 3) what lasts the fight: shield_of_faith, divine_favor, mark (a Unit), longstrider
+var smite := false               # (build 3) the paladin's Divine Smite, armed for the next melee hit
 
 
 func setup(sheet_id: String, team_name: String, colour_override = null) -> void:
+	setup_sheet(sheet_id, (Rules.SHEETS[sheet_id] as Dictionary).duplicate(true), team_name, colour_override)
+
+
+## (build 3) a sheet that isn't in the table: the player's own character, from the creator
+func setup_sheet(sheet_id: String, sh: Dictionary, team_name: String, colour_override = null) -> void:
 	id = sheet_id
-	sheet = (Rules.SHEETS[sheet_id] as Dictionary).duplicate(true)
+	sheet = sh
 	team = team_name
 	if sheet.has("hp_dice"):
 		var hd: Array = sheet["hp_dice"]
@@ -44,10 +51,11 @@ func setup(sheet_id: String, team_name: String, colour_override = null) -> void:
 	else:
 		max_hp = int(sheet["hp"])
 	hp = max_hp
-	used = {"lay_on_hands": 5, "second_wind": 1, "slots": int(sheet.get("slots", 0)), "arcane_recovery": 1, "hit_dice": 1}
+	used = {"lay_on_hands": 5 * int(sheet.get("level", 1)), "second_wind": 1, "slots": int(sheet.get("slots", 0)), "arcane_recovery": 1,
+		"hit_dice": int(sheet.get("level", 1)), "action_surge": 1}
 	var m := str(sheet["model"])
 	if m.begins_with("goblin"):
-		build_goblin(m == "goblin_boss")
+		build_goblin(m)
 	elif m == "rat":
 		build_rat()
 	else:
@@ -121,27 +129,39 @@ static func aabb_of(n: Node3D) -> AABB:
 
 
 ## The goblins have no rigged model yet: a small green body built from shapes, which bobs and lunges.
-func build_goblin(boss: bool) -> void:
-	height = 1.05 if not boss else 1.2
+func build_goblin(kind: String) -> void:
+	# (build 3) the three approved types (art/tokens): a spear raider, an archer, and the shaman who leads them.
+	# Sickly green eyes and the shaman's green flame, per the art style.
+	var boss := kind == "goblin_shaman" or kind == "goblin_boss"
+	height = 1.05 if not boss else 1.15
 	model = Node3D.new()
 	add_child(model)
 	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.42, 0.52, 0.26) if not boss else Color(0.36, 0.44, 0.22)
+	skin.albedo_color = Color(0.42, 0.52, 0.26) if not boss else Color(0.34, 0.42, 0.24)
 	skin.roughness = 0.8
 	var rag := StandardMaterial3D.new()
 	rag.albedo_color = Color(0.32, 0.24, 0.16)
 	rag.roughness = 0.95
+	var hide := StandardMaterial3D.new()
+	hide.albedo_color = Color(0.45, 0.36, 0.26)
+	hide.roughness = 0.9
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.36, 0.25, 0.14)
+	wood.roughness = 0.85
+	var bone := StandardMaterial3D.new()
+	bone.albedo_color = Color(0.85, 0.8, 0.66)
+	bone.roughness = 0.7
 	var iron := StandardMaterial3D.new()
 	iron.albedo_color = Color(0.45, 0.43, 0.4)
 	iron.metallic = 0.7
 	iron.roughness = 0.45
 	var eye := StandardMaterial3D.new()
-	eye.albedo_color = Color(1.0, 0.75, 0.2)
+	eye.albedo_color = Color(0.7, 1.0, 0.3)
 	eye.emission_enabled = true
-	eye.emission = Color(1.0, 0.6, 0.1)
-	eye.emission_energy_multiplier = 1.5
+	eye.emission = Color(0.55, 1.0, 0.2)
+	eye.emission_energy_multiplier = 1.8
 	var k := height / 1.05
-	var body := part(CapsuleMesh.new(), rag, Vector3(0, 0.5, 0) * k, Vector3(0.36, 0.62, 0.3) * k)
+	var body := part(CapsuleMesh.new(), hide if boss else rag, Vector3(0, 0.5, 0) * k, Vector3(0.36, 0.62, 0.3) * k)
 	part(SphereMesh.new(), skin, Vector3(0, 0.95, 0.03) * k, Vector3(0.36, 0.32, 0.34) * k)
 	for sx in [-1.0, 1.0]:
 		var ear := part(CylinderMesh.new(), skin, Vector3(sx * 0.2, 1.0, 0.0) * k, Vector3(0.05, 0.22, 0.08) * k)
@@ -150,14 +170,49 @@ func build_goblin(boss: bool) -> void:
 		part(CapsuleMesh.new(), skin, Vector3(sx * 0.1, 0.17, 0) * k, Vector3(0.1, 0.34, 0.1) * k)
 	var arm := part(CapsuleMesh.new(), skin, Vector3(0.23, 0.58, 0.08) * k, Vector3(0.08, 0.4, 0.08) * k)
 	arm.rotation_degrees = Vector3(-35, 0, 0)
-	var blade := part(BoxMesh.new(), iron, Vector3(0.26, 0.72, 0.36) * k, Vector3(0.04, 0.08, 0.5) * k)
-	blade.rotation_degrees = Vector3(-20, 0, 0)
-	if boss:
-		part(BoxMesh.new(), iron, Vector3(0, 0.62, 0.02) * k, Vector3(0.4, 0.34, 0.34) * k)
-		part(CylinderMesh.new(), iron, Vector3(-0.26, 0.55, 0.12) * k, Vector3(0.3, 0.03, 0.3) * k).rotation_degrees = Vector3(90, 0, 70)
-	else:
-		part(CylinderMesh.new(), rag, Vector3(-0.24, 0.55, 0.12) * k, Vector3(0.26, 0.03, 0.26) * k).rotation_degrees = Vector3(90, 0, 70)
-	proc_parts = [body]
+	var arm2 := part(CapsuleMesh.new(), skin, Vector3(-0.23, 0.58, 0.08) * k, Vector3(0.08, 0.4, 0.08) * k)
+	arm2.rotation_degrees = Vector3(-25, 0, 0)
+	match kind:
+		"goblin_archer":
+			# a short bow in the off hand, a quiver on the back, a hood
+			var bow := part(TorusMesh.new(), wood, Vector3(-0.3, 0.62, 0.18) * k, Vector3(0.42, 0.06, 0.42) * k)
+			bow.rotation_degrees = Vector3(0, 0, 90)
+			part(BoxMesh.new(), rag, Vector3(0.0, 0.62, -0.2) * k, Vector3(0.14, 0.42, 0.12) * k).rotation_degrees = Vector3(18, 0, 15)
+			for i in 3:
+				part(CylinderMesh.new(), bone, Vector3(-0.03 + i * 0.03, 0.88, -0.24) * k, Vector3(0.015, 0.16, 0.015) * k)
+			part(SphereMesh.new(), rag, Vector3(0, 1.02, -0.03) * k, Vector3(0.4, 0.26, 0.38) * k)
+		"goblin_shaman", "goblin_boss":
+			# a bone staff with green fire at its head, a skull mask, a hide mantle, a stolen shield on the back
+			part(CylinderMesh.new(), bone, Vector3(0.3, 0.7, 0.18) * k, Vector3(0.05, 1.3, 0.05) * k)
+			part(SphereMesh.new(), bone, Vector3(0.3, 1.38, 0.18) * k, Vector3(0.16, 0.14, 0.16) * k)
+			var fire := StandardMaterial3D.new()
+			fire.albedo_color = Color(0.5, 1.0, 0.3, 0.85)
+			fire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fire.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fire.emission_enabled = true
+			fire.emission = Color(0.4, 1.0, 0.2)
+			fire.emission_energy_multiplier = 3.0
+			var fl := part(PrismMesh.new(), fire, Vector3(0.3, 1.52, 0.18) * k, Vector3(0.12, 0.2, 0.12) * k)
+			proc_parts.append(fl)
+			var glow := OmniLight3D.new()
+			glow.light_color = Color(0.45, 1.0, 0.3)
+			glow.light_energy = 0.9
+			glow.omni_range = 4.0
+			glow.position = Vector3(0.3, 1.5, 0.18) * k
+			model.add_child(glow)
+			part(SphereMesh.new(), bone, Vector3(0, 0.98, 0.12) * k, Vector3(0.3, 0.24, 0.16) * k)
+			part(CylinderMesh.new(), hide, Vector3(0, 0.78, 0) * k, Vector3(0.52, 0.1, 0.44) * k)
+			part(CylinderMesh.new(), iron, Vector3(0, 0.55, -0.2) * k, Vector3(0.34, 0.03, 0.34) * k).rotation_degrees = Vector3(80, 0, 0)
+			for i in 3:
+				part(SphereMesh.new(), bone, Vector3(-0.12 + i * 0.12, 0.7, 0.17) * k, Vector3(0.06, 0.06, 0.05) * k)
+		_:
+			# a spear and a broken plank shield
+			var shaft := part(CylinderMesh.new(), wood, Vector3(0.27, 0.72, 0.3) * k, Vector3(0.035, 1.25, 0.035) * k)
+			shaft.rotation_degrees = Vector3(70, 0, 0)
+			var tip := part(PrismMesh.new(), iron, Vector3(0.27, 0.92, 0.9) * k, Vector3(0.08, 0.18, 0.03) * k)
+			tip.rotation_degrees = Vector3(70, 0, 0)
+			part(CylinderMesh.new(), wood, Vector3(-0.26, 0.55, 0.12) * k, Vector3(0.28, 0.03, 0.28) * k).rotation_degrees = Vector3(90, 0, 70)
+	proc_parts.push_front(body)
 
 
 ## A giant rat, built from shapes: a long low body, a pointed head, a tail.
@@ -369,4 +424,23 @@ func mod(stat: String) -> int:
 
 
 func speed_m() -> float:
-	return float(sheet["speed"]) / 5.0 * Rules.M
+	return float(sheet["speed"]) / 5.0 * Rules.M + (3.0 if fx.has("longstrider") else 0.0)
+
+
+## Armour Class, with what's on it this fight (Shield of Faith).
+func ac() -> int:
+	return int(sheet["ac"]) + (2 if fx.has("shield_of_faith") else 0)
+
+
+## The spellcasting modifier: Charisma for a paladin, Wisdom for a ranger, Intelligence for a wizard.
+func spell_mod() -> int:
+	match str(sheet.get("cls", "")):
+		"paladin":
+			return mod("cha")
+		"ranger":
+			return mod("wis")
+	return mod("int")
+
+
+func spell_dc() -> int:
+	return 8 + Rules.prof(sheet) + spell_mod()

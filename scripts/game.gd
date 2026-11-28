@@ -32,6 +32,16 @@ var tips_seen := {}
 const AGGRO := 11.0
 
 
+var creator: Creator
+var player_sheet: Dictionary = {}
+var autotest: Node
+var levelup: LevelUp
+
+
+func pname() -> String:
+	return str(player_sheet.get("name", "Thrain"))
+
+
 func _ready() -> void:
 	randomize()
 	var env := WorldEnvironment.new()
@@ -72,6 +82,14 @@ func _ready() -> void:
 	make_move_ring()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	# (build 3) who you are: the creator, over the tavern. The autotest makes its character itself.
+	var args := OS.get_cmdline_user_args()
+	if "--autotest" in args:
+		autotest = load("res://tests/autotest.gd").new()
+		add_child(autotest)
+	creator = Creator.new()
+	add_child(creator)
+	player_sheet = await creator.done
 	spawn_people()
 	areas.lay_path()
 	ui.set_party(party)
@@ -79,11 +97,8 @@ func _ready() -> void:
 	set_quest()
 	ui.write("[color=#e8c46a][b]IRON & GOLD: TACTICS[/b][/color]  ·  the first slice")
 	ui.write("[color=#9a958a]Rules: D&D 5th edition, System Reference Document 5.1 (CC-BY-4.0, Wizards of the Coast). Every roll is written here.[/color]")
-	ui.write("The Anvil & Ale, Lower Street, Kald Hollow. Thrain, paladin of Moradin, and his companions: Sigrun, Rivet and Stitchbeard. There's a notice on the board by the door.")
+	ui.write("The Anvil & Ale, Lower Street, Kald Hollow. %s, a %s of Kald Hollow, and companions: Hrolf, Sigrun and Stitchbeard. There's a notice on the board by the door." % [pname(), str(player_sheet["class"]).to_lower()])
 	out_of_combat_bar()
-	if "--autotest" in OS.get_cmdline_user_args():
-		var t: Node = load("res://tests/autotest.gd").new()
-		add_child(t)
 
 
 # ================================================================ people
@@ -128,7 +143,15 @@ func spawn_people() -> void:
 	var start: Vector3 = t["start"]
 	var offs := [Vector3(0, 0, 0), Vector3(-1.4, 0, 1.0), Vector3(1.4, 0, 1.0), Vector3(0, 0, 2.0)]
 	for i in Rules.PARTY.size():
-		var u := spawn_unit(Rules.PARTY[i], "party", start + offs[i])
+		var u: Unit
+		if i == 0:
+			u = Unit.new()
+			add_child(u)
+			u.global_position = start + offs[i]
+			u.setup_sheet("thrain", player_sheet, "party")
+			pick_area(u)
+		else:
+			u = spawn_unit(Rules.PARTY[i], "party", start + offs[i])
 		u.rotation.y = PI
 		u.inv = (Rules.START_INV.get(Rules.PARTY[i], {}) as Dictionary).duplicate()
 		party.append(u)
@@ -159,7 +182,7 @@ func spawn_people() -> void:
 		r.rotation.y = randf() * TAU
 		foes.append(r)
 		foe_home[r] = [rp, 4]
-	spawn_npc("A trapped miner", "hrolf", m["miner1"], "fall", 0.0, "miner")
+	spawn_npc("A trapped miner", "rivet_bare", m["miner1"], "fall", 0.0, "miner")
 	spawn_npc("A trapped miner", "sigrun_bare", m["miner2"], "idle", 0.0, "miner")
 	spawn_npc("A trapped miner", "rivet_bare", m["miner3"], "idle", 0.0, "miner")
 	spawn_npc("Overseer Bruni Copperhand", "laird", m["overseer"], "sit", 0.0, "overseer")
@@ -333,7 +356,7 @@ func click_person(u: Unit) -> void:
 		var lines := {
 			"thrain": "\"Moradin's forge burns in every honest dwarf. Let's find the ones who need it.\"",
 			"sigrun": "\"Point me at something with teeth.\"",
-			"rivet": "\"Goblin tracks, if we go looking. They're never subtle.\"",
+			"hrolf": "\"Goblin tracks, if we go looking. They're never subtle.\"",
 			"stitchbeard": "\"I've two spells in me before I need a sit down. Spend them well.\"",
 		}
 		ui.write("%s: %s" % [combat.nm(u), lines.get(u.id, "...")])
@@ -375,7 +398,7 @@ func update_hover(at: Vector2) -> void:
 			elif u.team == "foe" and not u.alive:
 				txt = "%s (fallen)%s" % [u.sheet["name"], ("  ·  click to search" if not u.inv.is_empty() else "  ·  nothing on it")]
 			elif u.alive:
-				txt = "%s  ·  %s\nHP %d / %d  ·  AC %d" % [u.sheet["name"], u.sheet["class"], u.hp, u.max_hp, u.sheet["ac"]]
+				txt = "%s  ·  %s\nHP %d / %d  ·  AC %d" % [u.sheet["name"], u.sheet["class"], u.hp, u.max_hp, u.ac()]
 				if combat.on and combat.cur and combat.cur.team == "party" and u.team == "foe":
 					var d := combat.cur.global_position.distance_to(u.global_position)
 					txt += "  ·  %.1f m away" % d
@@ -570,6 +593,48 @@ func projectile(a: Unit, t: Unit, c: Color, delay: float) -> void:
 	tw.tween_callback(mi.queue_free)
 
 
+## (build 3) a flash of spell on the floor: a cone (dir set) or a ring around the caster (dir zero)
+func cone_fx(u: Unit, dir: Vector3, r: float, c: Color) -> void:
+	var mi := MeshInstance3D.new()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(c.r, c.g, c.b, 0.55)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var a0 := -PI if dir == Vector3.ZERO else -deg_to_rad(30.0)
+	var a1 := PI if dir == Vector3.ZERO else deg_to_rad(30.0)
+	var n := 24
+	for i in n:
+		var t0 := lerpf(a0, a1, float(i) / n)
+		var t1 := lerpf(a0, a1, float(i + 1) / n)
+		st.add_vertex(Vector3.ZERO)
+		st.add_vertex(Vector3(sin(t0), 0, cos(t0)) * r)
+		st.add_vertex(Vector3(sin(t1), 0, cos(t1)) * r)
+	mi.mesh = st.commit()
+	mi.material_override = m
+	add_child(mi)
+	mi.global_position = u.global_position + Vector3(0, 0.15, 0)
+	if dir != Vector3.ZERO:
+		mi.rotation.y = atan2(dir.x, dir.z)
+	var light := OmniLight3D.new()
+	light.light_color = c
+	light.light_energy = 3.0
+	light.omni_range = r + 2.0
+	light.position = Vector3(0, 1.0, 0)
+	mi.add_child(light)
+	var tw := create_tween()
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.7)
+	tw.parallel().tween_property(light, "light_energy", 0.0, 0.7)
+	tw.tween_callback(mi.queue_free)
+
+
+## The nearest point on the walkable floor.
+func nav_point(p: Vector3) -> Vector3:
+	return NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, p)
+
+
 func combat_over(won: bool) -> void:
 	select_ring(null)
 	for p in party:
@@ -655,7 +720,7 @@ func short_rest() -> void:
 			ui.write("%s spends a Hit Die: 1d%d %s %s = [b]%d[/b] hit points." % [combat.nm(p), hd, combat.die_txt(r[1], r[0]), Rules.sgn(m), n])
 			p.heal(n)
 		p.used["second_wind"] = 1
-		if int(p.used["arcane_recovery"]) > 0 and int(p.used["slots"]) < int(p.sheet.get("slots", 0)):
+		if "arcane_recovery" in p.sheet["features"] and int(p.used["arcane_recovery"]) > 0 and int(p.used["slots"]) < int(p.sheet.get("slots", 0)):
 			p.used["arcane_recovery"] = 0
 			p.used["slots"] = int(p.used["slots"]) + 1
 			ui.write("%s uses Arcane Recovery: one spell slot back (%d)." % [combat.nm(p), p.used["slots"]])
@@ -672,7 +737,7 @@ func use(u: String) -> void:
 			if quest == "":
 				ui.say("THE NOTICE BOARD", body, [["accept", "Take the notice down.  (Accept the quest: The Greystone Mine)"], ["leave", "Leave it."]])
 			else:
-				ui.say("THE NOTICE BOARD", "The notice is in Thrain's belt pouch. Three older ones under it: a lost goat, a forge for sale, a sermon.", [["leave", "Leave it."]])
+				ui.say("THE NOTICE BOARD", "The notice is in " + pname() + "'s belt pouch. Three older ones under it: a lost goat, a forge for sale, a sermon.", [["leave", "Leave it."]])
 		"to_undercliff":
 			await travel("undercliff", areas.spots["undercliff"]["entry"] + Vector3(3.0, 0, 0), "THE UNDERCLIFF")
 			if not tips_seen.has("undercliff"):
@@ -705,13 +770,13 @@ func talk(u: Unit) -> void:
 	match u.talk:
 		"barkeep":
 			dlg_open = "barkeep"
-			ui.say("ORSK, THE BARKEEP", "Orsk wipes the same tankard he's been wiping since you came in.\n\n\"Thrain. Ale's on the house for anyone with a hammer and the sense to use it. You'll have seen the board.\"", [
+			ui.say("ORSK, THE BARKEEP", "Orsk wipes the same tankard he's been wiping since you came in.\n\n\"" + pname() + ". Ale's on the house for anyone with a hammer and the sense to use it. You'll have seen the board.\"", [
 				["bk_mine", "\"What happened at the Greystone?\""], ["bk_goblins", "\"Goblins, in a dwarf mine?\""], ["leave", "\"Another time, Orsk.\""]])
 		"miner", "overseer":
 			if quest == "done":
 				ui.write("%s: \"Moradin bless you. Get us up into the air.\"" % combat.nm(u))
 			else:
-				ui.write("%s: \"Get us out! The goblin with the key's the big one, in the iron hat!\"" % combat.nm(u))
+				ui.write("%s: \"Get us out! The shaman's got the key, the one with the bones and the green fire!\"" % combat.nm(u))
 		_:
 			ui.write("%s: %s" % [combat.nm(u), u.talk])
 
@@ -727,13 +792,21 @@ func on_choice(id: String) -> void:
 		"bk_mine":
 			ui.say("ORSK, THE BARKEEP", "\"Night shift broke into an old working three days back. Next morning the day shift found the lift cut and goblin sign all down the first tunnel. Bruni went down after his lads with two lanterns and a pick handle. Didn't come up.\"\n\nHe sets the tankard down.\n\n\"Out the east gate and across the Undercliff. Mind the rats in the big hall: they've got bold since the mine shut.\"", [["bk_goblins", "\"Goblins, in a dwarf mine?\""], ["leave", "\"We'll bring them up.\""]])
 		"bk_goblins":
-			ui.say("ORSK, THE BARKEEP", "\"Cave goblins. Small, quick, mean, and they come in mobs. Their boss'll be bigger, in whatever armour he's stolen. They keep prisoners, sometimes, when they've a mind to sell them.\"\n\nHe looks at Stitchbeard. \"Fire works. They hate fire.\"", [["bk_mine", "\"What happened at the Greystone?\""], ["leave", "\"Good to know.\""]])
+			ui.say("ORSK, THE BARKEEP", "\"Cave goblins. Small, quick, mean, and they come in mobs. They follow a shaman: bones, a staff, and green fire that burns like the real thing. They keep prisoners, sometimes, when they've a mind to sell them.\"\n\nHe looks at Stitchbeard. \"Fire works. They hate fire.\"", [["bk_mine", "\"What happened at the Greystone?\""], ["leave", "\"Good to know.\""]])
 		"free_done":
 			ui.close_dialog()
 			ui.flash_banner("QUEST COMPLETE")
 			ui.write("[color=#e8c46a][b]Quest complete: The Greystone Mine.[/b][/color] 50 gold crowns from the Miners' Guild; 300 XP, shared.")
-			ui.write("[color=#9a958a]That's the end of the first slice. Next: choices, conversations that branch, a level up.[/color]")
 			set_quest()
+			# (build 3) milestone levelling: the party reaches level 2, and makes its choices
+			await get_tree().create_timer(1.2).timeout
+			levelup = LevelUp.new(self, party)
+			add_child(levelup)
+			await levelup.done
+			levelup = null
+			ui.set_party(party)
+			ui.write("[color=#9a958a]That's the end of the slice. The party's level 2 (level 5 is the cap for now). Next: the main quest.[/color]")
+			out_of_combat_bar()
 		"leave":
 			ui.close_dialog()
 		_:
@@ -748,12 +821,12 @@ func open_cage() -> void:
 		return
 	for f in foes:
 		if f.alive and int(f.get_meta("group")) == 3:
-			ui.write("[color=#9a958a]Not with the goblin boss's mob still standing.[/color]")
+			ui.write("[color=#9a958a]Not with the shaman's mob still standing.[/color]")
 			return
-	# the boss's key, if anyone took it off him; otherwise a Strength (Athletics) check to break the lock
+	# the shaman's key, if anyone took it off him; otherwise a Strength (Athletics) check to break the lock
 	for p in party:
 		if int(p.inv.get("cage_key", 0)) > 0:
-			ui.write("%s turns the boss's key in the lock. It sticks, and turns." % combat.nm(p))
+			ui.write("%s turns the shaman's key in the lock. It sticks, and turns." % combat.nm(p))
 			await free_miners()
 			return
 	var who: Unit = null
@@ -784,7 +857,7 @@ func free_miners() -> void:
 		if n.talk == "miner" and n.anim:
 			n.play("idle")
 	await get_tree().create_timer(0.8).timeout
-	ui.say("OVERSEER BRUNI COPPERHAND", "The overseer gets up off the floor of the cage the way old dwarves do, in stages, swearing. His beard's singed and one eye's swollen shut.\n\n\"Three days. Three days of that one counting us like goats.\" He grips Thrain's arm. \"Moradin's own, are you? Then He heard me. All four of us alive, lad. All four.\"\n\nBehind him the night shift are already on their feet, one of them weeping, one of them laughing, one of them kicking the goblin boss's body.", [["free_done", "\"Let's get you home.\"  (Complete the quest)"]])
+	ui.say("OVERSEER BRUNI COPPERHAND", "The overseer gets up off the floor of the cage the way old dwarves do, in stages, swearing. His beard's singed and one eye's swollen shut.\n\n\"Three days. Three days of that one counting us like goats.\" He grips " + pname() + "'s arm. \"Moradin sent you, did He? Then He heard me. All four of us alive, lad. All four.\"\n\nBehind him the night shift are already on their feet, one of them weeping, one of them laughing, one of them kicking the shaman's body.", [["free_done", "\"Let's get you home.\"  (Complete the quest)"]])
 
 
 func set_quest() -> void:

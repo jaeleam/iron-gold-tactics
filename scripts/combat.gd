@@ -133,6 +133,11 @@ func check_end() -> bool:
 	on = false
 	g.range_ring(null, 0)
 	g.ui.set_turns([], null, 0)
+	for p in g.party:
+		p.fx.erase("shield_of_faith")
+		p.fx.erase("divine_favor")
+		p.fx.erase("mark")
+		p.smite = false
 	if not foes_up:
 		var xp := 0
 		for f in foes:
@@ -167,6 +172,17 @@ func party_bar() -> void:
 		items.append(["sw", "Second Wind", bonus_left > 0 and int(u.used["second_wind"]) > 0, Rules.FEATURES["second_wind"][1]])
 	if "magic_missile" in f:
 		items.append(["mm", "Magic Missile (%d)" % int(u.used["slots"]), action_left > 0 and int(u.used["slots"]) > 0, Rules.FEATURES["magic_missile"][1]])
+	if "action_surge" in f:
+		items.append(["surge", "Action Surge", action_left == 0 and int(u.used["action_surge"]) > 0, "Once a rest: take one more action this turn."])
+	if "divine_smite" in f:
+		items.append(["smite", "Smite: %s (%d)" % ["ARMED" if u.smite else "off", int(u.used["slots"])], int(u.used["slots"]) > 0,
+			"Divine Smite: arm it, and your next melee hit spends a spell slot for +2d8 radiant (4d8 on a critical hit)."])
+	for sp in u.sheet.get("spells", []):
+		var info: Array = Rules.SPELLS[sp]
+		var bonus_spell: bool = sp in ["shield_of_faith", "divine_favor", "hunters_mark"]
+		var free: bool = (bonus_left > 0) if bonus_spell else (action_left > 0)
+		var can_move: bool = sp == "hunters_mark" and u.fx.has("mark") and not (u.fx["mark"] as Unit).alive
+		items.append(["sp:" + str(sp), ("Move Mark" if can_move else "%s (%d)" % [info[0], int(u.used["slots"])]), free and (int(u.used["slots"]) > 0 or can_move), str(info[1])])
 	var pots := int(u.inv.get("potion_healing", 0))
 	if pots > 0:
 		items.append(["potion", "Potion (%d)" % pots, action_left > 0, Rules.ITEMS["potion_healing"][1]])
@@ -184,6 +200,10 @@ func party_bar() -> void:
 			rr = float(pa[4]) / 5.0 * Rules.M
 	elif str(pending.get("type", "")) == "mm":
 		rr = 36.0
+	elif str(pending.get("type", "")) in ["sp:hunters_mark", "sp:shield_of_faith"]:
+		rr = 27.0 if str(pending["type"]) == "sp:hunters_mark" else 18.0
+	elif str(pending.get("type", "")) == "sp:burning_hands":
+		rr = 4.5
 	g.attack_ring(u, rr)
 
 
@@ -210,9 +230,33 @@ func act(id: String) -> void:
 				g.ui.refresh_party(cur)
 		"lay", "mm", "potion":
 			pending = {"type": id}
+		"surge":
+			if action_left == 0 and int(cur.used["action_surge"]) > 0:
+				cur.used["action_surge"] = 0
+				action_left = 1
+				L("%s uses [b]Action Surge[/b]: one more action this turn." % nm(cur))
+		"smite":
+			cur.smite = not cur.smite
+		"sp:divine_favor":
+			if bonus_left > 0 and int(cur.used["slots"]) > 0:
+				bonus_left = 0
+				cur.used["slots"] = int(cur.used["slots"]) - 1
+				cur.fx["divine_favor"] = true
+				cur.lunge(cur.global_position + Vector3(0, 0, 0.1), "spell")
+				L("%s casts [b]Divine Favor[/b] (a slot, %d left): their weapon hits deal +1d4 radiant, this fight." % [nm(cur), int(cur.used["slots"])])
+		"sp:thunderwave":
+			if action_left > 0 and int(cur.used["slots"]) > 0:
+				busy = true
+				await thunderwave(cur)
+				busy = false
+				check_end()
+				if not on:
+					return
 		_:
 			if id.begins_with("atk:"):
 				pending = {"type": "attack", "i": int(id.substr(4))}
+			elif id.begins_with("sp:"):
+				pending = {"type": id}
 	party_bar()
 
 
@@ -239,7 +283,7 @@ func click_ground(p: Vector3) -> void:
 	var ok := await provoke(cur, path[path.size() - 1])
 	if ok:
 		cur.walk(path)
-		await cur.arrived
+		await arrive(cur)
 	busy = false
 	if on and cur.team == "party":
 		party_bar()
@@ -306,6 +350,9 @@ func click_unit(t: Unit) -> void:
 		if t.down:
 			t.remove_meta("saves")
 		t.heal(n)
+	elif kind.begins_with("sp:"):
+		if not await cast_on(kind.substr(3), t):
+			return
 	elif kind == "mm":
 		if t.team != "foe" or not t.alive or cur.global_position.distance_to(t.global_position) > 36.0 or not g.los(cur, t):
 			L("[color=%s]Magic Missile: a foe you can see, within 36 m.[/color]" % C_DIM)
@@ -378,7 +425,7 @@ func approach(u: Unit, t: Unit, atk: Array) -> bool:
 	if not ok:
 		return false
 	u.walk(cut)
-	await u.arrived
+	await arrive(u)
 	return true
 
 
@@ -415,7 +462,7 @@ func provoke(u: Unit, end: Vector3) -> bool:
 # ================================================================ the attack roll
 ## The chance to hit, as the bar and the hover show it (Baldur's Gate shows it; the rolls are still rolled).
 func chance(a: Unit, t: Unit, atk: Array) -> float:
-	var need := int(t.sheet["ac"]) - to_hit(a, atk)
+	var need := t.ac() - to_hit(a, atk)
 	var p := clampf((21.0 - need) / 20.0, 0.05, 0.95)
 	var adv := 0
 	if str(atk[1]) != "melee":
@@ -432,12 +479,17 @@ func chance(a: Unit, t: Unit, atk: Array) -> float:
 
 
 func to_hit(u: Unit, a: Array) -> int:
-	return u.mod(str(a[2])) + Rules.prof(u.sheet)
+	return u.mod(str(a[2])) + Rules.prof(u.sheet) + (2 if str(u.sheet.get("style", "")) == "archery" and str(a[1]) == "ranged" else 0)
 
 
 func dmg_text(u: Unit, a: Array) -> String:
 	var d: Array = a[3]
-	return Rules.dmg_text([d[0], d[1], u.mod(str(a[2])) if bool(d[2]) else 0])
+	return Rules.dmg_text([d[0], d[1], (u.mod(str(a[2])) if bool(d[2]) else 0) + dueling(u, a)])
+
+
+## Dueling (fighting style): +2 damage with a one-handed melee weapon. Every melee weapon the party carries is one.
+func dueling(u: Unit, a: Array) -> int:
+	return 2 if str(u.sheet.get("style", "")) == "dueling" and str(a[1]) == "melee" else 0
 
 
 func attack(a: Unit, t: Unit, atk: Array) -> void:
@@ -462,7 +514,7 @@ func attack(a: Unit, t: Unit, atk: Array) -> void:
 	var roll: int = r[0]
 	var bonus := to_hit(a, atk)
 	var tot := roll + bonus
-	var ac: int = int(t.sheet["ac"])
+	var ac: int = t.ac()
 	var crit := roll == 20
 	var hit := crit or (roll != 1 and tot >= ac)
 	a.lunge(t.global_position, str(atk[1]))
@@ -485,13 +537,29 @@ func attack(a: Unit, t: Unit, atk: Array) -> void:
 	var d: Array = atk[3]
 	var n: int = int(d[0]) * (2 if crit else 1)
 	var dr: Array = Rules.dice(n, int(d[1]))
-	var m: int = a.mod(str(atk[2])) if bool(d[2]) else 0
+	var m: int = (a.mod(str(atk[2])) if bool(d[2]) else 0) + dueling(a, atk)
 	var dmg: int = maxi(1, int(dr[0]) + m)
 	var dice_s := "%dd%d" % [n, int(d[1])]
 	var parts: Array = []
 	for x in dr[1]:
 		parts.append("[color=%s]%d[/color]" % [C_DIE, x])
 	L("   damage %s%s: %s%s = [b]%d[/b] %s" % [dice_s, Rules.sgn(m) if m != 0 else "", " + ".join(parts), (" " + Rules.sgn(m)) if m != 0 else "", dmg, atk[5]])
+	# (build 3) what rides on a weapon hit: Divine Smite, Divine Favor, Hunter's Mark
+	if str(atk[1]) != "spell":
+		if a.smite and str(atk[1]) == "melee" and int(a.used["slots"]) > 0:
+			a.smite = false
+			a.used["slots"] = int(a.used["slots"]) - 1
+			var sr: Array = Rules.dice(4 if crit else 2, 8)
+			L("   [color=#f0d080]Divine Smite[/color] (a 1st-level slot, %d left): %dd8 = %s = [b]%d[/b] radiant" % [int(a.used["slots"]), 4 if crit else 2, " + ".join(sr[1].map(func(x): return "[color=%s]%d[/color]" % [C_DIE, x])), sr[0]])
+			dmg += int(sr[0])
+		if a.fx.has("divine_favor"):
+			var fr: Array = Rules.dice(2 if crit else 1, 4)
+			L("   Divine Favor: %dd4 = [b]%d[/b] radiant" % [2 if crit else 1, fr[0]])
+			dmg += int(fr[0])
+		if a.fx.get("mark") == t:
+			var hr: Array = Rules.dice(2 if crit else 1, 6)
+			L("   Hunter's Mark: %dd6 = [b]%d[/b]" % [2 if crit else 1, hr[0]])
+			dmg += int(hr[0])
 	var was_down := t.down
 	t.hurt(dmg)
 	if was_down and t.alive:
@@ -549,6 +617,148 @@ func save_fail(u: Unit, n: int, why: String) -> void:
 		L("   [color=%s][b]%s dies.[/b][/color]" % [C_MISS, u.sheet["name"]])
 
 
+# ================================================================ level 2 spells (build 3)
+func spend_slot(u: Unit) -> void:
+	u.used["slots"] = int(u.used["slots"]) - 1
+
+
+## A spell aimed at a creature. Returns false if the target won't do (and nothing is spent).
+func cast_on(sp: String, t: Unit) -> bool:
+	var d := cur.global_position.distance_to(t.global_position)
+	var nm_s: String = Rules.SPELLS[sp][0]
+	match sp:
+		"cure_wounds", "longstrider":
+			if t.team != "party" or not t.alive or d > REACH:
+				L("[color=%s]%s: touch a friend (or yourself) within reach.[/color]" % [C_DIM, nm_s])
+				return false
+			action_left = 0
+			pending = {}
+			spend_slot(cur)
+			cur.lunge(t.global_position, "spell")
+			if sp == "cure_wounds":
+				var r: Array = Rules.dice(1, 8)
+				var n: int = maxi(1, int(r[0]) + cur.spell_mod())
+				L("%s casts [b]Cure Wounds[/b] on %s (a slot, %d left): 1d8 %s %s = [b]%d[/b] hit points." % [nm(cur), nm(t), int(cur.used["slots"]), die_txt(r[1], r[0]), Rules.sgn(cur.spell_mod()), n])
+				if t.down:
+					t.remove_meta("saves")
+				t.heal(n)
+			else:
+				t.fx["longstrider"] = true
+				move_left += 3.0 if t == cur else 0.0
+				L("%s casts [b]Longstrider[/b] on %s (a slot, %d left): +3 m of speed, for the rest of the day." % [nm(cur), nm(t), int(cur.used["slots"])])
+		"shield_of_faith":
+			if t.team != "party" or not t.alive or d > 18.0:
+				L("[color=%s]Shield of Faith: a friend within 18 m.[/color]" % C_DIM)
+				return false
+			bonus_left = 0
+			pending = {}
+			spend_slot(cur)
+			t.fx["shield_of_faith"] = true
+			cur.lunge(t.global_position, "spell")
+			L("%s casts [b]Shield of Faith[/b] on %s (a slot, %d left): +2 AC (now %d), this fight." % [nm(cur), nm(t), int(cur.used["slots"]), t.ac()])
+		"hunters_mark":
+			if t.team != "foe" or not t.alive or d > 27.0 or not g.los(cur, t):
+				L("[color=%s]Hunter's Mark: a foe you can see within 27 m.[/color]" % C_DIM)
+				return false
+			bonus_left = 0
+			pending = {}
+			var moved := cur.fx.has("mark") and not (cur.fx["mark"] as Unit).alive
+			if moved:
+				cur.fx["mark"] = t
+				t.float_text("marked", Color(0.6, 1.0, 0.5))
+				L("%s moves [b]Hunter's Mark[/b] to %s (its last quarry fell; no slot)." % [nm(cur), nm(t)])
+				return true
+			spend_slot(cur)
+			cur.fx["mark"] = t
+			cur.lunge(t.global_position, "spell")
+			t.float_text("marked", Color(0.6, 1.0, 0.5))
+			L("%s casts [b]Hunter's Mark[/b] on %s (a slot, %d left): +1d6 on every weapon hit against it." % [nm(cur), nm(t), int(cur.used["slots"])])
+		"burning_hands":
+			if t.team != "foe" or not t.alive:
+				L("[color=%s]Burning Hands: click a foe to aim the cone at.[/color]" % C_DIM)
+				return false
+			action_left = 0
+			pending = {}
+			busy = true
+			await burning_hands(cur, t.global_position)
+			busy = false
+	return true
+
+
+## A saving throw for a foe against a spell; returns whether it saved, and logs it.
+func save(t: Unit, stat: String, dc: int) -> bool:
+	var r: Array = Rules.d20()
+	var m := t.mod(stat)
+	var tot: int = int(r[0]) + m
+	var ok := tot >= dc
+	L("   %s %s save: d20 %s %s = [b]%d[/b] vs DC %d — %s" % [nm(t), Rules.ABILITY_NAMES[stat], die_txt(r[1], r[0]), Rules.sgn(m), tot, dc,
+		("[color=%s]saved, half damage[/color]" % C_MISS) if ok else ("[color=%s]failed[/color]" % C_HIT)])
+	return ok
+
+
+## Burning Hands: a 15-foot cone (4.5 m), Dexterity save, 3d6 fire, half on a save. The School of Evocation
+## sculpts the flame around friends, so it never burns the party.
+func burning_hands(u: Unit, toward: Vector3) -> void:
+	spend_slot(u)
+	u.lunge(toward, "spell")
+	var dir := Vector3(toward.x - u.global_position.x, 0, toward.z - u.global_position.z).normalized()
+	var r: Array = Rules.dice(3, 6)
+	L("%s casts [b]Burning Hands[/b] (a slot, %d left): a sheet of flame 4.5 m ahead. 3d6 = %s = [b]%d[/b] fire, DC %d Dexterity save for half." % [nm(u), int(u.used["slots"]), " + ".join(r[1].map(func(x): return "[color=%s]%d[/color]" % [C_DIE, x])), r[0], u.spell_dc()])
+	g.cone_fx(u, dir, 4.5, Color(1.0, 0.55, 0.15))
+	await g.get_tree().create_timer(0.4).timeout
+	var hit_any := false
+	for f in foes.duplicate():
+		if not f.alive:
+			continue
+		var v: Vector3 = f.global_position - u.global_position
+		v.y = 0
+		if v.length() <= 4.5 + 0.4 and (v.length() < 0.5 or v.normalized().dot(dir) >= cos(deg_to_rad(30.0))):
+			hit_any = true
+			var n: int = int(r[0])
+			if save(f, "dex", u.spell_dc()):
+				n /= 2
+			f.hurt(n)
+			after_hit(f)
+	if not hit_any:
+		L("   The flame catches nothing.")
+
+
+## Thunderwave: a 15-foot cube around the caster (4.5 m), Constitution save, 2d8 thunder and a 3 m shove; half
+## and no shove on a save.
+func thunderwave(u: Unit) -> void:
+	action_left = 0
+	pending = {}
+	spend_slot(u)
+	u.lunge(u.global_position + Vector3(0, 0, 0.1), "spell")
+	var r: Array = Rules.dice(2, 8)
+	L("%s casts [b]Thunderwave[/b] (a slot, %d left): a wave of force, 4.5 m around. 2d8 = %s = [b]%d[/b] thunder, DC %d Constitution save for half." % [nm(u), int(u.used["slots"]), " + ".join(r[1].map(func(x): return "[color=%s]%d[/color]" % [C_DIE, x])), r[0], u.spell_dc()])
+	g.cone_fx(u, Vector3.ZERO, 4.5, Color(0.6, 0.75, 1.0))
+	await g.get_tree().create_timer(0.4).timeout
+	var hit_any := false
+	for f in foes.duplicate():
+		if not f.alive:
+			continue
+		var v: Vector3 = f.global_position - u.global_position
+		v.y = 0
+		if v.length() <= 4.5 + 0.4:
+			hit_any = true
+			var n: int = int(r[0])
+			var saved := save(f, "con", u.spell_dc())
+			if saved:
+				n /= 2
+			f.hurt(n)
+			after_hit(f)
+			if not saved and f.alive:
+				var to: Vector3 = g.nav_point(f.global_position + v.normalized() * 3.0)
+				var tw: Tween = f.create_tween()
+				tw.tween_property(f, "global_position", to, 0.25)
+				L("   %s is thrown back." % nm(f))
+	if not hit_any:
+		L("   The wave shakes dust from the roof, and nothing else.")
+	g.ui.refresh_party(u)
+	party_bar()
+
+
 # ================================================================ the goblins' turns
 func ai_turn(u: Unit) -> void:
 	busy = true
@@ -586,7 +796,7 @@ func ai_turn(u: Unit) -> void:
 		if path.size() >= 2:
 			if await provoke(u, path[path.size() - 1]):
 				u.walk(path)
-				await u.arrived
+				await arrive(u)
 		if not u.alive:
 			busy = false
 			return
@@ -602,6 +812,15 @@ func ai_turn(u: Unit) -> void:
 		await attack(u, target, ranged)
 	await g.get_tree().create_timer(0.3).timeout
 	busy = false
+
+
+## Wait for a walker to get where it's going, but never for ever: a walk that's stopped or stuck ends the wait
+## (a turn must never hang on it).
+func arrive(u: Unit) -> void:
+	var t := 0.0
+	while u.moving() and u.alive and t < 12.0:
+		await g.get_tree().process_frame
+		t += g.get_process_delta_time()
 
 
 # ================================================================ paths

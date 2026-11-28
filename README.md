@@ -1,4 +1,32 @@
-# Iron & Gold: Tactics · build 2 (27 Nov 2026)
+# Iron & Gold: Tactics · build 3 (27 Nov 2026)
+
+## Build 3: the character creator, and level 2 (Joe, 27 Nov 18:58)
+- **Make your own dwarf** before the tavern: a name, one of the party's four classes (Paladin, Fighter, Ranger,
+  Wizard), a portrait (the four player portraits from art), and ability scores by **point buy** (27 points, 8 to 15)
+  or **rolled** (4d6, drop the lowest, six times; give each roll to an ability). "Suggest for my class" fills them in.
+  Everyone is a **Hill Dwarf** (SRD 5.1): Constitution +2, Wisdom +1, 25 ft, darkvision, +1 hit point a level.
+  Your character leads; the companions stay **Hrolf** (fighter), **Sigrun** (ranger) and **Stitchbeard** (wizard)
+  until level 5. Picking Fighter, Ranger or Wizard means two of that class in the party for now.
+- **Level 2 at the quest's end**, for the whole party, one at a time: roll the hit die or take the average, then the
+  class's choices. Only choices the game plays are offered:
+  - **Paladin:** a fighting style (Defense or Dueling), two spells (Cure Wounds, Shield of Faith, Divine Favor), two
+    slots, and **Divine Smite** (arm it on the bar; your next melee hit spends a slot for +2d8 radiant).
+  - **Fighter:** **Action Surge**, one more action once a rest.
+  - **Ranger:** a fighting style (Archery, Defense or Dueling), two spells (Hunter's Mark, Cure Wounds, Longstrider),
+    two slots.
+  - **Wizard:** the **School of Evocation**, **Burning Hands** and **Thunderwave** into the spellbook, a third slot.
+    Area spells never touch the party (Sculpt Spells).
+  - Spells against foes roll their saving throws in the log (Dexterity for Burning Hands, Constitution for
+    Thunderwave, against your spell DC). Level 5 is the cap for now.
+- **The party matches the approved art:** the paladin in black and amber; Hrolf, grey-bearded, in red, with a round
+  shield and an axe; Sigrun, the red-braided ranger with the crossbow; Stitchbeard, white-bearded, in blue. Portraits
+  sit beside the names in the party panel.
+- **Three goblin types, as approved:** spear raiders with plank shields, hooded archers with short bows, and the
+  **goblin shaman** leading the band in place of the old boss (bone staff, green flame he throws from range, a
+  skull mask, the cage key). Sickly green eyes on all of them.
+- Still placeholders: the goblins and the shaman are built from shapes until rigged models come from art; the
+  player's 3D body is the class's model (a ranger player looks like Sigrun for now).
+
 
 ## Build 2.2 (Joe, 27 Nov 18:26)
 - **The village has rooms.**

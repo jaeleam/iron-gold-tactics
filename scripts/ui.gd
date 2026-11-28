@@ -268,9 +268,27 @@ func set_party(units: Array) -> void:
 		c.queue_free()
 	rows.clear()
 	for u in units:
+		# (build 3) the approved portraits beside each name
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		party_box.add_child(row)
+		if u.sheet.has("portrait") and ResourceLoader.exists(str(u.sheet["portrait"])):
+			var pf := PanelContainer.new()
+			var fs := StyleBoxFlat.new()
+			fs.bg_color = Color(0.1, 0.08, 0.06)
+			fs.border_color = Color(0.55, 0.42, 0.2)
+			fs.set_border_width_all(2)
+			pf.add_theme_stylebox_override("panel", fs)
+			var tr := TextureRect.new()
+			tr.texture = load(str(u.sheet["portrait"]))
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			tr.custom_minimum_size = Vector2(46, 54)
+			pf.add_child(tr)
+			row.add_child(pf)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 1)
-		party_box.add_child(v)
+		row.add_child(v)
 		var top := HBoxContainer.new()
 		v.add_child(top)
 		var nm := Label.new()
@@ -298,7 +316,7 @@ func set_party(units: Array) -> void:
 		var hp := Label.new()
 		hp.add_theme_font_size_override("font_size", 12)
 		hb.add_child(hp)
-		rows[u] = {"panel": v, "bar": pb, "hp": hp, "name": nm}
+		rows[u] = {"panel": row, "bar": pb, "hp": hp, "name": nm, "class": cl}
 		v.mouse_filter = Control.MOUSE_FILTER_STOP
 		v.gui_input.connect(func(ev): if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: select.emit(u))
 		v.tooltip_text = "Click: %s carries what's gathered and taken" % u.sheet["name"]
@@ -318,6 +336,7 @@ func refresh_party(active) -> void:
 		(r["hp"] as Label).text = " %d / %d%s" % [u.hp, u.max_hp, st]
 		(r["panel"] as Control).modulate = Color(1, 1, 1, 1) if u == active or active == null else Color(0.75, 0.75, 0.75, 1)
 		(r["name"] as Label).text = ("▶ " if u == active else "") + str(u.sheet["name"])
+		(r["class"] as Label).text = "  %s %d  ·  AC %d" % [u.sheet["class"], u.sheet["level"], u.ac()]
 
 
 # ================================================================ the action bar

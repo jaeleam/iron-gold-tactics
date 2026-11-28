@@ -19,9 +19,67 @@ func wait(s: float) -> void:
 	await get_tree().create_timer(s).timeout
 
 
+func arg(k: String, d: String) -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--%s=" % k):
+			return a.substr(k.length() + 3)
+	return d
+
+
 func _ready() -> void:
 	g = get_parent()
+	# (build 3) the creator: pick a class (--class=paladin|fighter|ranger|wizard), roll the scores, begin
+	while g.creator == null:
+		await get_tree().process_frame
+	await wait(0.5)
+	var cr: Creator = g.creator
+	cr.cls = arg("class", "paladin")
+	cr.name_edit.text = arg("name", "Thrain")
+	cr.portrait = 1
+	cr.suggest()
+	await shot("creator_buy")
+	cr.method = "roll"
+	cr.do_roll()
+	cr.refresh()
+	await shot("creator_roll")
+	print("IGT creator: %s %s, scores %s" % [cr.name_edit.text, cr.cls, cr.scores()])
+	cr.finish()
+	while g.party.is_empty():
+		await get_tree().process_frame
+	print("IGT player sheet: ", g.party[0].sheet)
 	await wait(1.0)
+	if "--minetest" in OS.get_cmdline_user_args():
+		# straight to the bottom of the mine: the shaman's band, the cage, level 2, the level-2 test fight
+		g.quest = "accepted"
+		await g.use("to_mine")
+		for f in g.foes:
+			if f.alive and int(f.get_meta("group")) in [1, 2]:
+				f.alive = false
+				f.visible = false
+		for p in g.party:
+			p.global_position = g.nav_point(g.areas.cell("mine", 25.0 + randf(), 13.0 + randf()))
+		await wait(0.5)
+		await fight_group(3)
+		await loot_any()
+		await finish_quest()
+		return
+	if "--walktest" in OS.get_cmdline_user_args():
+		g.move_party(g.areas.spots["town"]["street"])
+		for k in 8:
+			await wait(1.0)
+			print("IGT walk ", g.party.map(func(p): return "%s %s %d" % [p.sheet["name"], p.global_position.snapped(Vector3(0.1,0.1,0.1)), p.path.size()]))
+		var tg: Area3D = null
+		for ar in get_tree().root.find_children("*", "Area3D", true, false):
+			if ar.has_meta("use") and str(ar.get_meta("use")) == "to_undercliff":
+				tg = ar
+		print("IGT gate at ", tg.global_position, " nav ", g.nav_point(tg.global_position))
+		await click_at(tg.global_position - Vector3(0, tg.global_position.y - g.leader().global_position.y, 0))
+		for k in 24:
+			await wait(1.0)
+			print("IGT walk2 ", g.where, g.party.map(func(p): return "%s %s %d" % [p.sheet["name"], p.global_position.snapped(Vector3(0.1,0.1,0.1)), p.path.size()]))
+		print("IGT where ", g.where, g.party.map(func(p): return "%s %s" % [p.sheet["name"], p.global_position.snapped(Vector3(0.1,0.1,0.1))]))
+		get_tree().quit()
+		return
 	if "--facing" in OS.get_cmdline_user_args():
 		for p in g.party:
 			p.rotation.y = 0.0          # should face +Z, towards a camera at yaw 0
@@ -105,6 +163,10 @@ func _ready() -> void:
 	for grp in [1, 2, 3]:
 		await fight_group(grp)
 		await loot_any()
+	await finish_quest()
+
+
+func finish_quest() -> void:
 	g.move_party(g.ground_near(g.areas.spots["mine"]["cage_door"]))
 	await wait(6.0)
 	var tries := 0
@@ -118,6 +180,43 @@ func _ready() -> void:
 	await wait(0.5)
 	await shot("done")
 	print("IGT quest: ", g.quest)
+	# (build 3) level 2: every choice on screen, then confirmed
+	while g.levelup == null:
+		await wait(0.2)
+	await wait(0.3)
+	var lv: LevelUp = g.levelup
+	var nlv := lv.units.size()
+	for k in nlv:
+		await wait(0.3)
+		await shot("levelup_%d" % k)
+		lv.auto()
+	await wait(0.5)
+	for p in g.party:
+		print("IGT level 2: %s %s, hp %d, ac %d, style %s, spells %s, slots %d, features %s" % [p.sheet["name"], p.sheet["class"], p.max_hp, p.ac(), p.sheet.get("style", "-"), p.sheet.get("spells", []), int(p.used["slots"]), p.sheet["features"]])
+	# a test fight for the level-2 abilities: a fresh band, by the cage
+	l2 = true
+	var at: Vector3 = g.ground_near(g.areas.cell("mine", 25.0, 13.0))
+	for k in 4:
+		var kind: String = ["goblin", "goblin", "goblin_archer", "goblin_boss"][k]
+		var f: Unit = g.spawn_unit(kind, "foe", g.nav_point(at + Vector3(k * 1.2 - 1.8, 0, 0)))
+		f.set_meta("group", 9)
+		g.foes.append(f)
+		g.foe_home[f] = [f.global_position, 9]
+	await fight_group(9)
+	await shot("l2_fight")
+	# a second band, right on top of the wizard and the fighter: Thunderwave, Burning Hands, Action Surge
+	for p in g.party:
+		p.used["slots"] = int(p.sheet.get("slots", 0))
+		p.used["action_surge"] = 1
+		p.hp = p.max_hp
+	var wiz: Unit = g.party[3]
+	for k in 3:
+		var f2: Unit = g.spawn_unit("goblin", "foe", g.nav_point(wiz.global_position + Vector3(cos(k * 2.1), 0, sin(k * 2.1)) * 2.2))
+		f2.set_meta("group", 10)
+		g.foes.append(f2)
+		g.foe_home[f2] = [f2.global_position, 10]
+	await fight_group(10)
+	await shot("l2_fight2")
 	print("----- LOG -----")
 	print(g.ui.log_text.get_parsed_text())
 	get_tree().quit()
@@ -142,10 +241,14 @@ func click_use(use: String) -> void:
 		return
 	var was: String = g.where
 	await click_at(target.global_position - Vector3(0, target.global_position.y - g.leader().global_position.y, 0))
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 40000 and g.where == was and not g.ui.dlg.visible:
+	var n := 0
+	print("IGT click_use %s: go_use %s, dialog %s, walking %s" % [use, g.go_use, g.ui.dlg.visible, g.walking])
+	while n < 150 and g.where == was and not g.ui.dlg.visible:
+		n += 1
 		await wait(0.3)
 	await wait(1.0)
+	if g.where == was:
+		await shot("stuck_" + use)
 
 
 func loot_any() -> void:
@@ -162,6 +265,7 @@ func loot_any() -> void:
 
 
 func fight_group(grp: int) -> void:
+	var t_start := Time.get_ticks_msec()
 	var tgt := Vector3.ZERO
 	for f in g.foes:
 		if f.alive and int(f.get_meta("group")) == grp:
@@ -170,8 +274,9 @@ func fight_group(grp: int) -> void:
 	if tgt == Vector3.ZERO:
 		return
 	g.move_party(g.ground_near(tgt))
-	var t0 := Time.get_ticks_msec()
-	while not g.combat.on and Time.get_ticks_msec() - t0 < 40000:
+	var n := 0
+	while not g.combat.on and n < 200:
+		n += 1
 		await wait(0.2)
 	print("IGT group %d: combat %s" % [grp, g.combat.on])
 	var turns := 0
@@ -188,10 +293,62 @@ func fight_group(grp: int) -> void:
 		if not shot_taken and turns >= 3:
 			shot_taken = true
 			await shot("fight_%d" % grp)
+	print("IGT group %d: %.0f s" % [grp, (Time.get_ticks_msec() - t_start) / 1000.0])
 	print("IGT group %d over after %d party turns; party hp %s" % [grp, turns, g.party.map(func(p): return "%s %d/%d%s" % [p.sheet["name"], p.hp, p.max_hp, "" if p.alive else " DEAD"])])
 	await wait(1.5)
 	if g.party.any(func(p): return p.hp < p.max_hp):
 		g.short_rest()
+
+
+var l2 := false
+var bh_done := false
+
+
+## (build 3) the level-2 kit, used the first chance each gets
+func play_l2(u: Unit, best: Unit) -> bool:
+	var c = g.combat
+	var sp: Array = u.sheet.get("spells", [])
+	var slots := int(u.used["slots"])
+	match str(u.sheet.get("cls", "")):
+		"paladin":
+			if slots > 0 and not u.smite:
+				c.act("smite")
+			if "shield_of_faith" in sp and slots > 1 and not u.fx.has("shield_of_faith") and c.bonus_left > 0:
+				c.act("sp:shield_of_faith")
+				await c.click_unit(u)
+		"ranger":
+			var mv: bool = u.fx.has("mark") and not (u.fx["mark"] as Unit).alive
+			if "hunters_mark" in sp and (slots > 0 or mv) and u.fx.get("mark") != best and c.bonus_left > 0:
+				c.act("sp:hunters_mark")
+				await c.click_unit(best)
+		"wizard":
+			if slots > 0:
+				var near := 0
+				for f in c.foes:
+					if f.alive and f.global_position.distance_to(u.global_position) <= 4.5:
+						near += 1
+				if near > 0 and "burning_hands" in sp and not bh_done:
+					bh_done = true
+					c.act("sp:burning_hands")
+					await c.click_unit(best)
+					await wait(0.6)
+					return true
+				if near > 0 and "thunderwave" in sp:
+					await c.act("sp:thunderwave")
+					await wait(0.6)
+					return true
+				if "burning_hands" in sp and best.global_position.distance_to(u.global_position) <= 9.0:
+					# step in, then the cone
+					if best.global_position.distance_to(u.global_position) > 4.0:
+						await c.click_ground(u.global_position.lerp(best.global_position, 0.55))
+						while c.busy:
+							await wait(0.1)
+					if c.on and best.alive:
+						c.act("sp:burning_hands")
+						await c.click_unit(best)
+						await wait(0.6)
+						return true
+	return false
 
 
 func play_turn(u: Unit) -> void:
@@ -208,10 +365,14 @@ func play_turn(u: Unit) -> void:
 	if best == null:
 		return
 	# hurt ally? the paladin lays on hands; the fighter takes a second wind
-	if u.id == "sigrun" and u.hp < u.max_hp / 2 and int(u.used["second_wind"]) > 0:
+	if u.id == "hrolf" and u.hp < u.max_hp / 2 and int(u.used["second_wind"]) > 0:
 		c.act("sw")
 	var atks: Array = u.sheet["attacks"]
 	var a: Array = atks[0]
+	if l2 and await play_l2(u, best):
+		if c.on and c.cur == u:
+			c.end_turn()
+		return
 	if u.id == "stitchbeard" and int(u.used["slots"]) > 0 and best.hp > 5:
 		print("IGT mm: dist %.1f los %s" % [u.global_position.distance_to(best.global_position), g.los(u, best)])
 		c.act("mm")
@@ -226,6 +387,12 @@ func play_turn(u: Unit) -> void:
 			await wait(0.1)
 	if c.on and c.cur == u and c.action_left > 0 and not c.in_reach(u, best, a):
 		await c.click_ground(best.global_position)
+		while c.busy:
+			await wait(0.1)
+	if l2 and c.on and c.cur == u and c.action_left == 0 and int(u.used["action_surge"]) > 0 and "action_surge" in u.sheet["features"] and best.alive and c.in_reach(u, best, a):
+		c.act("surge")
+		c.act("atk:0")
+		await c.click_unit(best)
 		while c.busy:
 			await wait(0.1)
 	await wait(0.3)
