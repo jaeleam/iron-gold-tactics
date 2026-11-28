@@ -48,6 +48,88 @@ func _ready() -> void:
 		await get_tree().process_frame
 	print("IGT player sheet: ", g.party[0].sheet)
 	await wait(1.0)
+	if "--ucview" in OS.get_cmdline_user_args():
+		g.quest = "accepted"
+		for f in g.foes:
+			f.set_meta("group", 77)
+		g.AGGRO = 0.0
+		await g.use("to_undercliff")
+		var sp: Dictionary = g.areas.spots["undercliff"]
+		for k in ["landing", "rat_hall", "grove"]:
+			var at: Vector3 = sp[k] + (Vector3(4.0, 0, 5.0) if k == "landing" else Vector3.ZERO)
+			for p in g.party:
+				p.global_position = g.nav_point(at + Vector3(randf() * 2.0 - 1.0, 0, randf() * 2.0 + 1.0))
+			g.rig.snap_to(at)
+			g.rig.dist_goal = float(arg("dist", "18"))
+			await wait(1.5)
+			await shot("uc_" + k)
+		get_tree().quit()
+		return
+	if "--mineview" in OS.get_cmdline_user_args():
+		g.quest = "accepted"
+		for f in g.foes:
+			f.set_meta("group", 77)          # nobody notices: just looking
+		g.AGGRO = 0.0
+		await g.use("to_mine")
+		var spots := [["entry", 6.0, 25.0], ["sorting", 7.0, 14.0], ["cavern", 25.0, 13.0], ["bottom", 34.0, 4.0]]
+		for sp in spots:
+			var at: Vector3 = g.areas.cell("mine", float(sp[1]), float(sp[2]))
+			for p in g.party:
+				p.global_position = g.nav_point(at + Vector3(randf() * 2.0 - 1.0, 0, randf() * 2.0 - 1.0))
+			g.rig.snap_to(at)
+			g.rig.dist_goal = float(arg("dist", "16"))
+			await wait(1.5)
+			await shot("mine_" + str(sp[0]))
+		get_tree().quit()
+		return
+	if "--lineup" in OS.get_cmdline_user_args():
+		# (build 3.1) the art's models side by side, front-on, in idle, then attacking, then walking
+		var base: Vector3 = g.areas.spots["town"]["street"]
+		var row: Array = g.party.duplicate()
+		for kind in ["goblin", "goblin_archer", "goblin_boss"]:
+			var f: Unit = g.spawn_unit(kind, "foe", base)
+			f.set_meta("group", 99)
+			row.append(f)
+		for i in row.size():
+			var u: Unit = row[i]
+			u.stop()
+			u.global_position = g.nav_point(base + Vector3((i - 3) * 1.8, 0, -1.5))
+			u.rotation.y = 0.0
+		g.rig.yaw_goal = 0.0
+		g.rig.yaw = 0.0
+		g.rig.pan = Vector3.ZERO
+		g.rig.snap_to(base)
+		g.rig.dist_goal = float(arg("dist", "8"))
+		await wait(2.0)
+		if "--grip" in OS.get_cmdline_user_args():
+			g.ui.visible = false
+			for i in row.size():
+				g.rig.pan = row[i].global_position - g.rig.focus
+				g.rig.yaw_goal = deg_to_rad(float(arg("yaw", "30")))
+				g.rig.yaw = g.rig.yaw_goal
+				g.rig.dist_goal = 3.2
+				g.rig.dist = 3.2
+				await wait(0.5)
+				g.rig.pan = row[i].global_position - g.rig.focus
+				g.rig.place()
+				await shot("grip_%d" % i)
+			get_tree().quit()
+			return
+		await shot("lineup_idle")
+		for u in row:
+			u.play(arg("clip", "slash"))
+		await wait(float(arg("t", "0.9")))
+		await shot("lineup_" + arg("clip", "slash"))
+		for u in row:
+			u.play("walk")
+		await wait(0.6)
+		await shot("lineup_walk")
+		g.rig.yaw_goal = PI
+		g.rig.yaw = PI
+		await wait(1.0)
+		await shot("lineup_back")
+		get_tree().quit()
+		return
 	if "--minetest" in OS.get_cmdline_user_args():
 		# straight to the bottom of the mine: the shaman's band, the cage, level 2, the level-2 test fight
 		g.quest = "accepted"

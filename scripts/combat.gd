@@ -462,7 +462,7 @@ func provoke(u: Unit, end: Vector3) -> bool:
 # ================================================================ the attack roll
 ## The chance to hit, as the bar and the hover show it (Baldur's Gate shows it; the rolls are still rolled).
 func chance(a: Unit, t: Unit, atk: Array) -> float:
-	var need := t.ac() - to_hit(a, atk)
+	var need := t.ac() + cover(a, t, atk) - to_hit(a, atk)
 	var p := clampf((21.0 - need) / 20.0, 0.05, 0.95)
 	var adv := 0
 	if str(atk[1]) != "melee":
@@ -476,6 +476,23 @@ func chance(a: Unit, t: Unit, atk: Array) -> float:
 	elif adv < 0:
 		p = p * p
 	return p
+
+
+## (build 3.1) half cover (SRD 5.1): +2 AC against a ranged attack or spell when a barricade stands between the
+## attacker and a target crouched within 2 m of it.
+func cover(a: Unit, t: Unit, atk: Array) -> int:
+	if str(atk[1]) == "melee":
+		return 0
+	for b in g.get_tree().get_nodes_in_group("cover"):
+		var bp: Vector3 = (b as Node3D).global_position
+		var tb := Vector2(t.global_position.x - bp.x, t.global_position.z - bp.z)
+		if tb.length() > 2.0:
+			continue
+		var at := Vector2(t.global_position.x - a.global_position.x, t.global_position.z - a.global_position.z)
+		var ab := Vector2(bp.x - a.global_position.x, bp.z - a.global_position.z)
+		if ab.length() < at.length() and ab.normalized().dot(at.normalized()) > 0.7:
+			return 2
+	return 0
 
 
 func to_hit(u: Unit, a: Array) -> int:
@@ -514,12 +531,18 @@ func attack(a: Unit, t: Unit, atk: Array) -> void:
 	var roll: int = r[0]
 	var bonus := to_hit(a, atk)
 	var tot := roll + bonus
-	var ac: int = t.ac()
+	var cv := cover(a, t, atk)
+	var ac: int = t.ac() + cv
+	if cv > 0:
+		why += " (half cover behind the barricade: +2 AC)"
 	var crit := roll == 20
 	var hit := crit or (roll != 1 and tot >= ac)
 	a.lunge(t.global_position, str(atk[1]))
 	if str(atk[1]) != "melee":
-		g.projectile(a, t, Color(1.0, 0.55, 0.2) if str(atk[1]) == "spell" else Color(0.85, 0.8, 0.7), 0.0)
+		var pc := Color(0.85, 0.8, 0.7)
+		if str(atk[1]) == "spell":
+			pc = Color(0.45, 1.0, 0.3) if str(atk[0]) == "Green Flame" else Color(1.0, 0.55, 0.2)
+		g.projectile(a, t, pc, 0.0)
 	await g.get_tree().create_timer(0.45).timeout
 	var verdict := ""
 	if crit:

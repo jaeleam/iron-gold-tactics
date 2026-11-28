@@ -302,6 +302,98 @@ func build_grid(area: String, g: Array, root: Node3D, floor_m: String, wall_heig
 			x = x1 + 1
 
 
+# ================================================================ the art's kit (build 3.1)
+## Kit pieces come at true size on the 2 m grid (assets/kit). Origin at floor level, centre of the footprint; walls
+## run along X with the dressed face toward +Z.
+var kit_fades: Array = []        # [node, materials, aabb]: kit walls and frames that fade when they hide the party
+
+
+func kit(parent: Node3D, piece: String, at: Vector3, yaw := 0.0, fade := false, solid := false) -> Node3D:
+	var path := "res://assets/kit/%s.glb" % piece
+	if not ResourceLoader.exists(path):
+		push_warning("no kit piece " + path)
+		return null
+	var n: Node3D = (load(path) as PackedScene).instantiate()
+	parent.add_child(n)
+	n.global_position = at
+	n.rotation.y = yaw
+	if fade or solid:
+		var bb := Unit.aabb_of(n)
+		if fade:
+			var ms: Array = []
+			for mi in n.find_children("*", "MeshInstance3D", true, false):
+				var m3 := mi as MeshInstance3D
+				for si in m3.mesh.get_surface_count():
+					var src := m3.get_active_material(si)
+					var own: StandardMaterial3D = (src as StandardMaterial3D).duplicate() if src is StandardMaterial3D else StandardMaterial3D.new()
+					own.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+					m3.set_surface_override_material(si, own)
+					ms.append(own)
+			kit_fades.append([n, ms, n.global_transform * bb])
+		if solid:
+			var sb := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(maxf(bb.size.x, 0.2), maxf(bb.size.y, 0.2), maxf(bb.size.z, 0.2))
+			cs.shape = bs
+			cs.position = bb.get_center()
+			sb.add_child(cs)
+			n.add_child(sb)
+	return n
+
+
+## A glow on a kit prop: emission on its materials (the build lost the concepts' glow), and a light.
+func kit_glow(n: Node3D, c: Color, energy := 1.0, light := 1.4, rng := 4.0, light_y := 1.0) -> void:
+	if n == null:
+		return
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m3 := mi as MeshInstance3D
+		for si in m3.mesh.get_surface_count():
+			var src := m3.get_active_material(si)
+			if src is StandardMaterial3D:
+				var own: StandardMaterial3D = (src as StandardMaterial3D).duplicate()
+				own.emission_enabled = true
+				own.emission = c
+				own.emission_energy_multiplier = energy
+				if own.albedo_texture:
+					own.emission_texture = own.albedo_texture
+					own.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+				m3.set_surface_override_material(si, own)
+	if light > 0.0:
+		var l := OmniLight3D.new()
+		l.light_color = c
+		l.light_energy = light
+		l.omni_range = rng
+		n.add_child(l)
+		l.global_position = n.global_position + Vector3(0, light_y, 0)
+
+
+## Kit floors on every open cell, and a kit wall on every edge where open floor meets rock. The rock cells stay as
+## invisible blocks, so the navigation mesh and the clicks work as before.
+func kit_walls(area: String, g: Array, root: Node3D, floor_piece: String, walls_kit: Array, open_chars := ".X") -> void:
+	var w := (g[0] as String).length()
+	var h := g.size()
+	var dirs := [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]
+	var k := 0
+	for z in h:
+		for x in w:
+			var ch := (g[z] as String)[x]
+			if not open_chars.contains(ch) and ch != "c" and ch != "d":
+				continue
+			var c := cell(area, float(x), float(z))
+			kit(root, floor_piece, c)
+			for d in dirs:
+				var nx: int = x + d.x
+				var nz: int = z + d.y
+				var rock := nx < 0 or nz < 0 or nx >= w or nz >= h or (g[nz] as String)[nx] == "R"
+				if not rock:
+					continue
+				var edge := c + Vector3(d.x, 0, d.y) * CELL * 0.5
+				var yaw := atan2(-float(d.x), -float(d.y))
+				kit(root, walls_kit[k % walls_kit.size()], edge, yaw, true)
+				k += 1
+
+
 func bake(area: String, root: Node3D) -> void:
 	var nr := NavigationRegion3D.new()
 	var nm := NavigationMesh.new()
@@ -658,28 +750,52 @@ func build_mine() -> void:
 	carve(g, 5, 29, 6, 29)
 	setc(g, 6, 29, "X")
 	build_grid(a, g, root, "floor_stone", {"R": [WALL_H + 0.6, "rock", true], "c": [2.6, "iron", false], "d": [2.6, "brass", false]})
+	# (build 3.1) the art's mine kit over the blocks: packed-earth floors, rough rock walls, timber frames
+	for n in root.get_children():
+		if n is MeshInstance3D and not (n in doors) and (n as MeshInstance3D).material_override != mat("iron"):
+			(n as MeshInstance3D).visible = false
+	kit_walls(a, g, root, "structure/floor_mine_2m", ["structure/wall_rock_2m_a", "structure/wall_rock_2m_b"])
 	var c := func(x: float, z: float) -> Vector3: return cell(a, x, z)
-	# timber sets along the tunnels, torches in the rooms
-	for t in [[5.5, 20.0], [5.5, 18.5], [16.5, 13.5], [24.5, 5.0]]:
-		var tp: Vector3 = c.call(t[0], t[1])
-		var along_x: bool = float(t[0]) > 10.0 and float(t[0]) < 20.0
-		for s in [-1.0, 1.0]:
-			var off := Vector3(0, 0, s * 1.8) if along_x else Vector3(s * 1.8, 0, 0)
-			box(root, Vector3(0.25, 3.0, 0.25), tp + off + Vector3(0, 1.5, 0), mat("timber"), false)
-		box(root, Vector3(0.3, 0.25, 3.9) if along_x else Vector3(3.9, 0.25, 0.3), tp + Vector3(0, 3.0, 0), mat("timber"), false)
-	for l in [[6.0, 25.0], [4.0, 12.0], [12.0, 16.0], [22.0, 9.0], [29.0, 18.0], [28.0, 2.0], [34.0, 6.0], [41.0, 6.0]]:
-		lamp(root, cell(a, float(l[0]), float(l[1]), 2.2), Color(1.0, 0.55, 0.25), 1.8, 10.0)
-	# the goblins' mess: bedrolls of rags, a fire, bones
+	# shoring frames across the tunnels (4 m wide: the tunnels are two cells), boarding between some
+	for t in [[5.5, 21.5, 0.0], [5.5, 19.0, 0.0], [15.5, 13.5, 90.0], [18.0, 13.5, 90.0], [24.5, 6.5, 0.0], [24.5, 4.0, 0.0]]:
+		var tp := cell(a, float(t[0]), float(t[1])) - Vector3(0, 0, 0)
+		kit(root, "props/shoring_frame", tp + Vector3(0, 0, 0), deg_to_rad(float(t[2])), true)
+	# rails up the entrance and into the sorting room, with the ore cart on them
+	for z in range(23, 29):
+		kit(root, "structure/rails_straight_2m", c.call(6.0, float(z)) + Vector3(-1.0, 0.0, 0), PI * 0.5)
+	for z in range(18, 23):
+		kit(root, "structure/rails_straight_2m", c.call(5.5, float(z)), PI * 0.5)
+	kit(root, "props/ore_cart", c.call(5.5, 24.5) + Vector3(-0.5, 0, 0), PI * 0.5, false, true)
+	kit(root, "props/ore_cart", c.call(3.0, 14.0), 0.5, false, true)
+	kit(root, "props/broken_wheel", c.call(8.3, 27.4), 0.4)
+	kit(root, "props/beam_stack", c.call(8.0, 24.0), PI * 0.5, false, true)
+	kit(root, "props/rubble_pile", c.call(3.3, 23.5), 0.0, false, true)
+	# lantern posts in the rooms (warm: colour 1.0 0.6 0.25, energy about 3, range about 7)
+	for l in [[4.0, 26.5], [3.0, 11.5], [12.5, 16.5], [21.0, 8.5], [29.5, 18.5], [27.0, 1.5], [33.5, 6.5], [41.5, 6.5]]:
+		var lp: Vector3 = c.call(float(l[0]), float(l[1]))
+		kit(root, "props/lantern_post", lp, 0.0, false, true)
+		lamp(root, lp + Vector3(0, 2.0, 0), Color(1.0, 0.6, 0.25), 2.6, 8.0, false, false)
+	# ore veins against the walls, the gold seam to the room
+	for v in [[2.0, 16.6, 0.0], [13.0, 11.4, PI], [20.0, 18.6, 0.0], [30.0, 10.0, -PI * 0.5], [42.0, 4.0, -PI * 0.5]]:
+		kit(root, "props/ore_vein", c.call(float(v[0]), float(v[1])), float(v[2]), false, true)
+	# the goblins' camp in the old cavern: tents, a fire, bones, a totem, and a barricade to shoot from
 	var fire := c.call(25.0, 13.0) as Vector3
-	lamp(root, fire + Vector3(0, 0.4, 0), Color(1.0, 0.5, 0.15), 2.4, 12.0, true)
-	box(root, Vector3(1.2, 0.2, 1.2), fire + Vector3(0, 0.1, 0), mat("dark"), false)
-	for k in 6:
-		box(root, Vector3(1.4, 0.15, 0.7), c.call(21.0 + (k % 3) * 1.6, 17.5 + (k / 3) * 0.9) + Vector3(0, 0.08, 0), mat("roof"), false, false, randf() * 0.6)
-	# ore carts and a broken one, tools
-	for cart in [[8.0, 26.0, 0.0], [3.0, 14.0, 0.5], [29.0, 9.0, 1.2]]:
-		var cp: Vector3 = c.call(cart[0], cart[1])
-		var cn := box(root, Vector3(1.0, 0.7, 1.6), cp + Vector3(0, 0.55, 0), mat("timber"), true, false, cart[2])
-		box(cn, Vector3(1.05, 0.08, 1.65), Vector3(0, 0.3, 0), mat("iron"), false)
+	kit(root, "props/campfire", fire, 0.0, false, false)
+	lamp(root, fire + Vector3(0, 0.6, 0), Color(1.0, 0.5, 0.15), 2.8, 12.0, true, false)
+	kit(root, "props/goblin_tent", c.call(21.5, 17.5), 0.6, false, true)
+	kit(root, "props/goblin_tent", c.call(28.5, 17.0), -0.5, false, true)
+	kit(root, "props/bone_pile", c.call(22.0, 9.5), 0.0)
+	kit(root, "props/goblin_totem", c.call(25.0, 15.5), 0.0, false, true)
+	kit(root, "props/goblin_totem", c.call(33.0, 3.0), 0.0, false, true)
+	for bp in [[24.5, 10.5, 0.0], [12.0, 14.0, PI * 0.5]]:
+		var bar := kit(root, "props/goblin_barricade", c.call(float(bp[0]), float(bp[1])), float(bp[2]), false, true)
+		if bar:
+			bar.add_to_group("cover")
+	kit(root, "props/bone_pile", c.call(36.0, 5.5), 1.0)
+	kit(root, "props/treasure_chest", c.call(35.5, 1.6), PI, false, true)
+	var hoard := usable(root, "goblin_hoard", "The goblins' hoard", c.call(35.5, 2.2), Vector3(1.6, 1.2, 1.6))
+	hoard.set_meta("loot", {"gp": 25, "sp": 40, "potion_healing": 1})
+	hoard.set_meta("title", "THE GOBLINS' HOARD")
 	# the cage: a door in its front, the miners and their overseer inside
 	var cage_door := c.call(39.0, 3.0) as Vector3
 	usable(root, "cage", "The cage door", cage_door + Vector3(0, 0, 0.9), Vector3(2.0, 2.4, 1.2))
@@ -849,15 +965,48 @@ func build_undercliff() -> void:
 		harvestable(root, "mushroom", v.call(p), float(p[3]))
 	for p in sc.get("mushtree", []):
 		mushtree(root, v.call(p), frng)
+	# (build 3.1) the art's giant mushrooms (walk under them; teal gills and a teal light under the cap), its mushroom
+	# clusters beside Iron & Gold's glowcaps, amber crystals by the iron
 	for p in sc.get("giant_mush", []):
-		giant_mush(root, v.call(p), frng)
+		var gm := kit(root, "props/giant_mushroom", v.call(p), frng.randf() * TAU, false, false)
+		kit_glow(gm, Color(0.3, 0.95, 0.8), 0.35, 1.6, 6.0, 3.6)
+		if gm:
+			# the stem blocks; the cap doesn't
+			var sb := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.5
+			cyl.height = 3.0
+			cs.shape = cyl
+			cs.position = Vector3(0, 1.5, 0)
+			sb.add_child(cs)
+			gm.add_child(sb)
+	var gi := 0
 	for p in sc.get("glowcap", []):
-		glowcaps(root, v.call(p), frng)
+		if gi % 2 == 0:
+			glowcaps(root, v.call(p), frng)
+		else:
+			kit_glow(kit(root, "props/mushroom_cluster", v.call(p), frng.randf() * TAU), Color(0.3, 0.95, 0.8), 0.3, 1.0, 4.0, 1.2)
+		gi += 1
+	var ci := 0
+	for p in sc.get("iron", []):
+		if ci % 2 == 0:
+			var off := Vector3(1.6, 0, 0.8).rotated(Vector3.UP, float(p[3]) * TAU)
+			kit_glow(kit(root, "props/crystal_cluster", v.call(p) + off, float(p[3]) * TAU, false, true), Color(1.0, 0.65, 0.25), 0.4, 1.2, 4.0, 1.0)
+		ci += 1
+	# the camp by the landing: the party's place for a short rest
+	var camp: Vector3 = sp["landing"] + Vector3(4.0, 0, 5.0)
+	var cf := kit(root, "props/campfire", ground_at(camp), 0.3)
+	lamp(root, ground_at(camp) + Vector3(0, 0.7, 0), Color(1.0, 0.6, 0.25), 2.6, 9.0, false, false)
+	usable(root, "campfire", "The old campfire: click to take a short rest", ground_at(camp), Vector3(2.4, 1.4, 2.4))
 	for k in ["landing", "rat_hall", "grove"]:
 		lamp(root, sp[k] + Vector3(0, 10.0, 0), Color(0.5, 0.55, 0.7), 1.0, 30.0, false, false)
 	var road: Array = J.get("road", [])
 	for i in range(1, road.size() - 1, 4):
-		post_lamp(root, v.call(road[i]) + Vector3(0, 0, 2.8))
+		var lp: Vector3 = v.call(road[i]) + Vector3(0, 0, 2.8)
+		if kit(root, "props/lantern_post", lp, PI, false, true) == null:
+			post_lamp(root, lp)
+		lamp(root, lp + Vector3(0, 2.0, 0), Color(1.0, 0.6, 0.25), 1.8, 8.0, false, false)
 	path_points = []
 	for p in road:
 		path_points.append(v.call(p))
@@ -869,6 +1018,14 @@ func build_undercliff() -> void:
 
 
 ## Something to gather: walk up, click, and it goes in the pack.
+## The ground's height under a point (the cave floor isn't flat), by a ray down onto the colliders.
+func ground_at(p: Vector3) -> Vector3:
+	var space := game.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 6, 0), p + Vector3(0, -8, 0))
+	var hit := space.intersect_ray(q)
+	return hit["position"] if not hit.is_empty() else p
+
+
 func harvestable(root: Node3D, kind: String, at: Vector3, r: float) -> void:
 	var n: Node3D
 	if kind == "iron":

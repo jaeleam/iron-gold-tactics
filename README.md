@@ -1,4 +1,28 @@
-# Iron & Gold: Tactics · build 3 (27 Nov 2026)
+# Iron & Gold: Tactics · build 3.1 (27 Nov 2026)
+
+## Build 3.1: the art drop is in (art/party-goblins merged)
+- **The party is the art's rigged party:** the black-bearded paladin, Hrolf in red with the round shield, Sigrun
+  with the red braids and the crossbow, Stitchbeard in blue with the rune-staff. 1.35 m tall, idle and walk from the
+  art, and the attack, nod, look-around and fall clips carried over from Iron & Gold's dwarves (same skeleton).
+- **Weapons in their hands, at true size:** warhammer (amber rune glow), war axe and round shield, crossbow held
+  level, rune-staff (blue glow and a small blue light).
+- **The goblins are the art's rigged raider, archer and shaman** (about 1.2 m), with the spear, the bow and the
+  skull staff. Iron & Gold's clips are retargeted onto their Tripo rigs (each bone takes the same turn from the
+  T-pose, so they walk, stab and fall). Sickly green glow at the eyes; the shaman's off hand burns green.
+- **The Greystone Mine is built from the kit:** packed-earth floors, rough rock walls (two variants), timber
+  shoring frames across every tunnel, rails with the ore cart, lantern posts with warm light, ore veins with their
+  gold seams, and the goblins' camp in the old cavern (tents, campfire, bones, totems). Walls and frames between the
+  camera and the party fade.
+- **Cover:** two goblin barricades in the mine. A target within 2 m behind one has **half cover** (SRD 5.1) against
+  ranged attacks and spells: +2 AC, shown in the roll and in the chance to hit.
+- **The goblins' hoard:** a treasure chest by the shaman at the bottom of the mine (gold, silver, a potion).
+- **The Undercliff:** the art's giant mushrooms (teal gills, a teal light under the cap; you can walk under them),
+  mushroom clusters among Iron & Gold's glowcaps, amber crystal clusters by the iron, kit lantern posts along the
+  road, and **the old campfire by the landing: click it for a short rest.**
+- Known art issues, as the art chat noted: the paladin's fur mantle stretches across his back; the warrior's cloak
+  hem tears a little mid-stride; a few goblin fingers don't bend; the crystal cluster is one big crystal.
+- The town and the cellar keep their own stone for now; the kit has no tavern or carved-house pieces yet.
+
 
 ## Build 3: the character creator, and level 2 (Joe, 27 Nov 18:58)
 - **Make your own dwarf** before the tavern: a name, one of the party's four classes (Paladin, Fighter, Ranger,

@@ -29,7 +29,7 @@ var loot_src: Object = null
 var attack_ring_mi: MeshInstance3D
 var tips_seen := {}
 
-const AGGRO := 11.0
+var AGGRO := 11.0
 
 
 var creator: Creator
@@ -502,6 +502,22 @@ func fade_walls(at: Vector3) -> void:
 		var m := mi.material_override as StandardMaterial3D
 		var goal := 1.0 if show else 0.18
 		m.albedo_color.a = lerpf(m.albedo_color.a, goal, 0.2)
+	# (build 3.1) the kit's walls and frames
+	for kf in areas.kit_fades:
+		var bb: AABB = kf[2]
+		if absf(bb.get_center().z - at.z) > 60.0 or absf(bb.get_center().x - at.x) > 60.0:
+			continue
+		var cp := Vector3(clampf(at.x, bb.position.x, bb.end.x), at.y, clampf(at.z, bb.position.z, bb.end.z))
+		var v := cp - at
+		v.y = 0
+		var along := v.dot(back)
+		var lat := (v - back * along).length()
+		var show := not (along > 0.2 and along < 14.0 and lat < 7.0)
+		var goal := 1.0 if show else 0.15
+		for m in kf[1]:
+			var sm := m as StandardMaterial3D
+			if absf(sm.albedo_color.a - goal) > 0.01:
+				sm.albedo_color.a = lerpf(sm.albedo_color.a, goal, 0.2)
 
 
 # ================================================================ combat's hooks
@@ -760,9 +776,12 @@ func use(u: String) -> void:
 			ui.write("Down the ladder into the cellar: casks in rows, the smell of old ale, and something scratching in the dark.")
 		"from_cellar":
 			await travel("town", areas.spots["town"]["from_cellar"], "THE ANVIL & ALE")
-		"loot_chest":
+		"campfire":
+			ui.write("The party sits round the old fire a while.")
+			short_rest()
+		"loot_chest", "goblin_hoard":
 			for ar in get_tree().root.find_children("*", "Area3D", true, false):
-				if ar.has_meta("use") and str(ar.get_meta("use")) == "loot_chest":
+				if ar.has_meta("use") and str(ar.get_meta("use")) == u:
 					open_loot(ar)
 
 

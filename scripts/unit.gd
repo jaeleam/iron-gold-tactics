@@ -27,6 +27,8 @@ var flash_t := 0.0
 var bob_t := 0.0
 var proc_parts: Array = []       # the goblins' own bits (no rig): they bob and lean instead
 var yaw_offset := 0.0
+var skel: Skeleton3D
+var weapons: Array = []
 var talk := ""                   # an npc's line, or the id of what to say
 var height := 1.35
 var inv := {}                    # what it carries: item id -> count
@@ -55,7 +57,13 @@ func setup_sheet(sheet_id: String, sh: Dictionary, team_name: String, colour_ove
 		"hit_dice": int(sheet.get("level", 1)), "action_surge": 1}
 	var m := str(sheet["model"])
 	if m.begins_with("goblin"):
-		build_goblin(m)
+		var gm: String = {"goblin": "goblin_raider", "goblin_boss": "goblin_shaman"}.get(m, m)
+		if ResourceLoader.exists("res://assets/characters/%s.glb" % gm):
+			height = 1.2 if gm != "goblin_shaman" else 1.3
+			load_model(gm)
+			goblin_glow(gm)
+		else:
+			build_goblin(m)
 	elif m == "rat":
 		build_rat()
 	else:
@@ -93,21 +101,141 @@ func setup_npc(nm: String, model_name: String, pose := "idle", c := Color(0.85, 
 
 
 func load_model(m: String) -> void:
-	var ps: PackedScene = load("res://assets/models/people/%s.glb" % m)
+	# (build 3.1) the art's rigged models first (assets/characters), then the older Iron & Gold dwarves
+	var art := "res://assets/characters/%s.glb" % m
+	var is_art := ResourceLoader.exists(art)
+	var ps: PackedScene = load(art if is_art else "res://assets/models/people/%s.glb" % m)
 	model = ps.instantiate()
 	add_child(model)
-	# stand it on the ground at a dwarf's height, whatever size Tripo made it
+	for stray in ["HeightNormalise", "Icosphere"]:
+		var st := model.find_child(stray, true, false)
+		if st:
+			st.queue_free()
+			(st as Node3D).visible = false
+	# stand it on the ground at its height, whatever size Tripo made it
 	var bb := aabb_of(model)
 	if bb.size.y > 0.01:
 		var k := height / bb.size.y
 		model.scale = Vector3.ONE * k
 		model.position.y = -bb.position.y * k
-	model.rotation.y = yaw_offset
+	model.rotation.y = yaw_offset + float(Rules.MODEL_YAW.get(m, 0.0))
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	skel = model.find_child("Skeleton3D", true, false) as Skeleton3D
+	if is_art and skel:
+		if anim == null:
+			anim = AnimationPlayer.new()
+			model.add_child(anim)
+			anim.root_node = anim.get_path_to(model)
+		Anims.equip(anim, skel, m, not m.begins_with("goblin"))
+		arm(m)
 	if anim:
 		for n in anim.get_animation_list():
 			if n in ["idle", "walk", "look_around", "sit"]:
 				anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
+
+
+## (build 3.1) the weapons in the hands, from assets/weapons, true size, gripped by eye (Rules.GRIPS)
+func arm(m: String) -> void:
+	for w in Rules.ARMS.get(m, []):
+		var bone: String = "mixamorig_RightHand" if str(w[1]) == "R" else "mixamorig_LeftHand"
+		if skel.find_bone(bone) < 0:
+			continue
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = bone
+		skel.add_child(ba)
+		var wp: Node3D = (load("res://assets/weapons/%s.glb" % w[0]) as PackedScene).instantiate()
+		ba.add_child(wp)
+		# grip (Rules.GRIPS): the weapon's haft direction and facing in the character's own frame (it faces +Z, its
+		# left is +X), set once the idle pose is on, then carried by the hand bone from there
+		var g: Array = Rules.GRIPS.get(str(w[0]), [Vector3(0, 1, 0), Vector3(0, 0, 1), 0.0])
+		for a2 in OS.get_cmdline_user_args():
+			# testing grips: --grip_<weapon>=ux,uy,uz,fx,fy,fz,slide
+			if a2.begins_with("--grip_%s=" % w[0]):
+				var v := a2.get_slice("=", 1).split_floats(",")
+				g = [Vector3(v[0], v[1], v[2]), Vector3(v[3], v[4], v[5]), v[6]]
+		wp.set_meta("grip", g)
+		wp.visible = false
+		weapons.append(wp)
+		if str(w[0]) in Rules.WEAPON_GLOW:
+			var c: Color = Rules.WEAPON_GLOW[w[0]]
+			for mi in wp.find_children("*", "MeshInstance3D", true, false):
+				var mat := (mi as MeshInstance3D).get_active_material(0)
+				if mat is StandardMaterial3D:
+					var m2: StandardMaterial3D = (mat as StandardMaterial3D).duplicate()
+					m2.emission_enabled = true
+					m2.emission = c
+					m2.emission_energy_multiplier = 0.6
+					if m2.albedo_texture:
+						m2.emission_texture = m2.albedo_texture
+						m2.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+					(mi as MeshInstance3D).material_override = m2
+			var gl := OmniLight3D.new()
+			gl.light_color = c
+			gl.light_energy = 0.8
+			gl.omni_range = 3.0
+			gl.position = Vector3(0, 0.7, 0)
+			wp.add_child(gl)
+	if not weapons.is_empty():
+		fit_weapons()
+
+
+func fit_weapons() -> void:
+	play("idle")
+	for i in 3:
+		await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	for wp in weapons:
+		var g: Array = wp.get_meta("grip")
+		var root := global_basis.orthonormalized()
+		var up: Vector3 = root * (g[0] as Vector3).normalized()
+		var fw: Vector3 = root * (g[1] as Vector3)
+		fw = (fw - up * fw.dot(up)).normalized()
+		var hand := wp.get_parent() as Node3D
+		wp.global_transform = Transform3D(Basis(up.cross(fw), up, fw), hand.global_position + up * float(g[2]))
+		wp.visible = true
+
+
+## (build 3.1) the goblins' sickly green: eyes and the shaman's hand-fire are lights on the rig
+func goblin_glow(gm: String) -> void:
+	if skel == null:
+		return
+	var bone := "mixamorig_Head"
+	if skel.find_bone(bone) < 0:
+		return
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = bone
+	skel.add_child(ba)
+	var l := OmniLight3D.new()
+	l.light_color = Color(0.5, 1.0, 0.3)
+	l.light_energy = 0.35 if gm != "goblin_shaman" else 0.6
+	l.omni_range = 1.6
+	l.position = Vector3(0, 0.1, 0.15) / model.scale.x
+	ba.add_child(l)
+	if gm == "goblin_shaman" and skel.find_bone("mixamorig_LeftHand") >= 0:
+		var hb := BoneAttachment3D.new()
+		hb.bone_name = "mixamorig_LeftHand"
+		skel.add_child(hb)
+		var fire := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.06
+		sm.height = 0.12
+		fire.mesh = sm
+		var fm := StandardMaterial3D.new()
+		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fm.albedo_color = Color(0.5, 1.0, 0.3)
+		fm.emission_enabled = true
+		fm.emission = Color(0.4, 1.0, 0.2)
+		fm.emission_energy_multiplier = 3.0
+		fire.material_override = fm
+		fire.scale = Vector3.ONE / model.scale.x
+		fire.position = Vector3(0, 0.1, 0) / model.scale.x
+		hb.add_child(fire)
+		var hl := OmniLight3D.new()
+		hl.light_color = Color(0.45, 1.0, 0.3)
+		hl.light_energy = 1.2
+		hl.omni_range = 4.0
+		fire.add_child(hl)
 
 
 ## The box round every mesh under n, in n's own space (n must be in the tree).
@@ -415,6 +543,10 @@ func die() -> void:
 	path = PackedVector3Array()
 	ring.visible = false
 	fall()
+	if model:
+		# a dead goblin's eyes go out
+		for l in model.find_children("*", "OmniLight3D", true, false):
+			(l as OmniLight3D).visible = false
 	if team == "foe":
 		inv = Rules.roll_loot(id)
 

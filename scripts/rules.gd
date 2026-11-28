@@ -53,7 +53,7 @@ const SHEETS := {
 	# the grey braided beard and the round shield, the ranger a red-braided dwarf woman with a crossbow, the mage a
 	# white-bearded runesmith. All Hill Dwarves (SRD 5.1): Con +2, Wis +1, 25 ft, darkvision, +1 hp a level.
 	"thrain": {
-		"name": "Thrain", "class": "Paladin", "cls": "paladin", "level": 1, "model": "crew_dwarf", "colour": Color(0.95, 0.72, 0.3),
+		"name": "Thrain", "class": "Paladin", "cls": "paladin", "level": 1, "model": "paladin", "colour": Color(0.95, 0.72, 0.3),
 		"portrait": "res://art/concepts/portraits/paladin.png",
 		"str": 16, "dex": 10, "con": 16, "int": 8, "wis": 11, "cha": 14,
 		"ac": 18, "ac_note": "chain mail, shield", "hp": 14, "speed": 25, "hit_die": 10,
@@ -62,7 +62,7 @@ const SHEETS := {
 		"skills": {"athletics": "str", "religion": "int", "insight": "wis", "persuasion": "cha"},
 	},
 	"hrolf": {
-		"name": "Hrolf", "class": "Fighter", "cls": "fighter", "level": 1, "model": "hrolf", "colour": Color(0.88, 0.32, 0.26),
+		"name": "Hrolf", "class": "Fighter", "cls": "fighter", "level": 1, "model": "warrior", "colour": Color(0.88, 0.32, 0.26),
 		"portrait": "res://art/concepts/portraits/warrior.png",
 		"str": 16, "dex": 12, "con": 16, "int": 10, "wis": 11, "cha": 9,
 		"ac": 18, "ac_note": "chain mail, shield", "hp": 14, "speed": 25, "hit_die": 10,
@@ -71,7 +71,7 @@ const SHEETS := {
 		"skills": {"athletics": "str", "intimidation": "cha", "perception": "wis"},
 	},
 	"sigrun": {
-		"name": "Sigrun", "class": "Ranger", "cls": "ranger", "level": 1, "model": "sigrun", "colour": Color(0.45, 0.78, 0.4),
+		"name": "Sigrun", "class": "Ranger", "cls": "ranger", "level": 1, "model": "ranger", "colour": Color(0.45, 0.78, 0.4),
 		"portrait": "res://art/concepts/portraits/ranger.png",
 		"str": 12, "dex": 16, "con": 16, "int": 10, "wis": 15, "cha": 8,
 		"ac": 14, "ac_note": "leather", "hp": 14, "speed": 25, "hit_die": 10,
@@ -80,7 +80,7 @@ const SHEETS := {
 		"skills": {"perception": "wis", "stealth": "dex", "survival": "wis"},
 	},
 	"stitchbeard": {
-		"name": "Stitchbeard", "class": "Wizard", "cls": "wizard", "level": 1, "model": "stitchbeard", "colour": Color(0.5, 0.65, 1.0),
+		"name": "Stitchbeard", "class": "Wizard", "cls": "wizard", "level": 1, "model": "mage", "colour": Color(0.5, 0.65, 1.0),
 		"portrait": "res://art/concepts/portraits/mage.png",
 		"str": 10, "dex": 14, "con": 16, "int": 16, "wis": 13, "cha": 8,
 		"ac": 12, "ac_note": "robes", "hp": 10, "speed": 25, "hit_die": 6,
@@ -219,22 +219,22 @@ const RACE := {"name": "Hill Dwarf", "bonus": {"con": 2, "wis": 1}, "speed": 25,
 
 ## The four classes the party has, until level 5 (Joe, 27 Nov).
 const CLASSES := {
-	"paladin": {"name": "Paladin", "hit_die": 10, "order": ["str", "cha", "con", "wis", "dex", "int"], "model": "crew_dwarf",
+	"paladin": {"name": "Paladin", "hit_die": 10, "order": ["str", "cha", "con", "wis", "dex", "int"], "model": "paladin",
 		"blurb": "A holy warrior sworn to the forge-god. Heavy armour, a warhammer, healing hands. At level 2: a fighting style, spells, and Divine Smite.",
 		"armour": "chain mail and shield", "ac_base": 18, "ac_dex": false,
 		"attacks": [["Warhammer", "melee", "str", [1, 8, true], 5, "bludgeoning"]],
 		"features": ["lay_on_hands", "divine_sense"], "skills": {"athletics": "str", "religion": "int", "insight": "wis", "persuasion": "cha"}},
-	"fighter": {"name": "Fighter", "hit_die": 10, "order": ["str", "con", "dex", "wis", "cha", "int"], "model": "rivet",
+	"fighter": {"name": "Fighter", "hit_die": 10, "order": ["str", "con", "dex", "wis", "cha", "int"], "model": "warrior",
 		"blurb": "A trained warrior: axe, shield and chain. Second Wind to keep standing. At level 2: Action Surge, a second action once a rest.",
 		"armour": "chain mail and shield", "ac_base": 18, "ac_dex": false,
 		"attacks": [["Battleaxe", "melee", "str", [1, 8, true], 5, "slashing"]],
 		"features": ["second_wind"], "skills": {"athletics": "str", "intimidation": "cha", "perception": "wis"}},
-	"ranger": {"name": "Ranger", "hit_die": 10, "order": ["dex", "wis", "con", "str", "int", "cha"], "model": "sigrun",
+	"ranger": {"name": "Ranger", "hit_die": 10, "order": ["dex", "wis", "con", "str", "int", "cha"], "model": "ranger",
 		"blurb": "A hunter of the deep roads. A heavy crossbow, leather, and a sworn hatred of goblinkind. At level 2: a fighting style and spells.",
 		"armour": "leather", "ac_base": 11, "ac_dex": true,
 		"attacks": [["Heavy Crossbow", "ranged", "dex", [1, 10, true], 100, "piercing"], ["Handaxe", "melee", "str", [1, 6, true], 5, "slashing"]],
 		"features": ["favored_enemy"], "skills": {"perception": "wis", "stealth": "dex", "survival": "wis"}},
-	"wizard": {"name": "Wizard", "hit_die": 6, "order": ["int", "con", "dex", "wis", "str", "cha"], "model": "stitchbeard",
+	"wizard": {"name": "Wizard", "hit_die": 6, "order": ["int", "con", "dex", "wis", "str", "cha"], "model": "mage",
 		"blurb": "A runesmith-scholar. Fire Bolt and Magic Missile, and a spellbook to fill. Fragile. At level 2: the School of Evocation and two new spells.",
 		"armour": "robes", "ac_base": 10, "ac_dex": true,
 		"attacks": [["Fire Bolt", "spell", "int", [1, 10, false], 120, "fire"], ["Quarterstaff", "melee", "str", [1, 6, true], 5, "bludgeoning"]],
@@ -325,3 +325,35 @@ static func level_up(sh: Dictionary, hp_gain: int, style: String, spells: Array)
 ## Average hit points a level (SRD): half the die plus one, then Constitution, then Dwarven Toughness.
 static func hp_average(sh: Dictionary) -> int:
 	return int(sh["hit_die"]) / 2 + 1 + mod(int(sh["con"])) + 1
+
+
+# ================================================================ the art's models (build 3.1)
+## Weapons in hand: [weapon glb, "R" right hand / "L" left hand]
+const ARMS := {
+	"paladin": [["warhammer", "R"]],
+	"warrior": [["war_axe", "R"], ["round_shield", "L"]],
+	"ranger": [["crossbow", "R"]],
+	"mage": [["rune_staff", "R"]],
+	"goblin_raider": [["goblin_spear", "R"]],
+	"goblin_archer": [["goblin_bow", "L"]],
+	"goblin_shaman": [["shaman_staff", "R"]],
+}
+## Grip: [haft direction, facing, slide along the haft in metres], in the character's frame (+Z ahead, +X its left).
+const GRIPS := {
+	"warhammer": [Vector3(0, 0.75, 0.65), Vector3(0, -0.65, 0.75), -0.12],
+	"war_axe": [Vector3(0, 0.75, 0.65), Vector3(0, -0.65, 0.75), -0.12],
+	"round_shield": [Vector3(0, 1, 0), Vector3(0.8, 0, 0.6), -0.37],
+	"crossbow": [Vector3(1, 0, 0), Vector3(0, 1, 0), 0.0],
+	"rune_staff": [Vector3(0, 1, 0.15), Vector3(0, 0, 1), -0.6],
+	"goblin_spear": [Vector3(0, 1, 0.35), Vector3(0, 0, 1), -0.7],
+	"goblin_bow": [Vector3(0, 1, 0.1), Vector3(1, 0, 0), -0.5],
+	"shaman_staff": [Vector3(0, 1, 0.15), Vector3(0, 0, 1), -0.55],
+}
+## Glowing runes (art-style glow rules): the paladin's hammer amber, the mage's staff blue
+const WEAPON_GLOW := {
+	"warhammer": Color(1.0, 0.55, 0.2),
+	"rune_staff": Color(0.35, 0.6, 1.0),
+	"shaman_staff": Color(0.45, 1.0, 0.3),
+}
+## Models that don't face +Z out of the box
+const MODEL_YAW := {}
